@@ -59,6 +59,7 @@ Run these commands from the repository root in PowerShell.
    ```dotenv
    SECRET_KEY=replace-with-a-long-random-secret
    DEBUG=True
+   ALLOWED_HOSTS=localhost,127.0.0.1
    DB_NAME=aralquest
    DB_USER=postgres
    DB_PASSWORD=your-local-database-password
@@ -67,7 +68,7 @@ Run these commands from the repository root in PowerShell.
    DB_SSLMODE=disable
    ```
 
-   `DB_SSLMODE=disable` is suitable for a local PostgreSQL server. For a hosted database, use the SSL mode required by the provider. Keep `.env` private; do not commit credentials.
+   `SECRET_KEY` is required, and `DEBUG` defaults to `False` if omitted. `ALLOWED_HOSTS` is a comma-separated list; keep it limited to hosts you serve. `DB_SSLMODE=disable` is suitable for a local PostgreSQL server. For a hosted database, use the SSL mode required by the provider. Keep `.env` private; do not commit credentials.
 
 3. Apply migrations and start the development server:
 

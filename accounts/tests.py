@@ -188,7 +188,7 @@ class LearningQuestTests(TestCase):
                     selected_answer='Z',
                     is_correct=False,
                 )
-
+                
     def test_teacher_can_create_edit_view_results_and_delete_own_quest(self):
         teacher = self.create_user('teacher', 'TEACHER')
         learner = self.create_user('learner', 'STUDENT')
@@ -291,6 +291,15 @@ class LearningQuestTests(TestCase):
         response = self.client.get(reverse('teacher_activity'))
 
         self.assertEqual(response.status_code, 302)
+
+    def test_student_quests_requires_login(self):
+        url = reverse('student_quests')
+        response = self.client.get(url)
+        self.assertRedirects(
+            response,
+            f'{reverse("login")}?next={url}',
+            fetch_redirect_response=False,
+        )
 
     @override_settings(DEBUG=False)
     def test_unknown_url_uses_custom_404_page(self):
@@ -463,3 +472,5 @@ class ErrorPageTests(TestCase):
         self.assertEqual(response.status_code, 500)
         self.assertContains(response, 'Something went wrong', status_code=500)
         self.assertNotContains(response, 'Traceback', status_code=500)
+
+

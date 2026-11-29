@@ -1,5 +1,6 @@
 from django.test import TestCase, override_settings
 from django.contrib.auth import get_user_model
+from django.db import IntegrityError, transaction
 from django.urls import include, path, reverse
 
 from .models import LearningQuest, QuestAttempt, UserProfile
@@ -159,6 +160,34 @@ class LearningQuestTests(TestCase):
         }
         data.update(overrides)
         return LearningQuest.objects.create(creator=creator, **data)
+
+    def test_database_rejects_invalid_quest_choice_values(self):
+        teacher = self.create_user('constraint_teacher', 'TEACHER')
+        invalid_values = (
+            {'subject': 'SCIENCE'},
+            {'grade_level': 5},
+            {'correct_answer': 'Z'},
+        )
+
+        for overrides in invalid_values:
+            with self.subTest(overrides=overrides):
+                with self.assertRaises(IntegrityError):
+                    with transaction.atomic():
+                        self.create_quest(teacher, **overrides)
+
+    def test_database_rejects_invalid_attempt_answer(self):
+        teacher = self.create_user('attempt_constraint_teacher', 'TEACHER')
+        learner = self.create_user('attempt_constraint_learner', 'STUDENT')
+        quest = self.create_quest(teacher)
+
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                QuestAttempt.objects.create(
+                    learner=learner,
+                    quest=quest,
+                    selected_answer='Z',
+                    is_correct=False,
+                )
 
     def test_teacher_can_create_edit_view_results_and_delete_own_quest(self):
         teacher = self.create_user('teacher', 'TEACHER')

@@ -70,6 +70,20 @@ class LearningQuest(models.Model):
 
     class Meta:
         ordering = ('-created_at',)
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(subject__in=['READING', 'LANGUAGE', 'MATH']),
+                name='valid_quest_subject',
+            ),
+            models.CheckConstraint(
+                condition=Q(grade_level__in=[3, 4]),
+                name='valid_quest_grade_level',
+            ),
+            models.CheckConstraint(
+                condition=Q(correct_answer__in=['A', 'B', 'C', 'D']),
+                name='valid_quest_correct_answer',
+            ),
+        ]
 
     def __str__(self):
         return self.title
@@ -101,6 +115,12 @@ class QuestAttempt(models.Model):
 
     class Meta:
         ordering = ('-updated_at', '-pk')
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(selected_answer__in=['A', 'B', 'C', 'D']),
+                name='valid_attempt_selected_answer',
+            ),
+        ]
 
     def __str__(self):
         return f"{self.learner.username}: {self.quest.title}"

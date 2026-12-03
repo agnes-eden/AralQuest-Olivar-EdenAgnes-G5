@@ -218,7 +218,7 @@ def teacher_student_suggestions(request):
 
 @role_required('TEACHER')
 def teacher_activity(request):
-    students = QuestAttempt.objects.filter(
+    students = list(QuestAttempt.objects.filter(
         quest__creator=request.user,
         learner__profile__role='STUDENT',
         learner__profile__teacher=request.user,
@@ -232,7 +232,32 @@ def teacher_activity(request):
         attempt_count=Count('submission_id', distinct=True),
         correct_count=Count('pk', filter=Q(is_correct=True)),
         last_activity=Max('created_at'),
-    ).order_by('-last_activity', 'last_name', 'first_name', 'username')
+    ).order_by('-last_activity', 'last_name', 'first_name', 'username'))
+    submissions_by_learner = {}
+    submissions = QuestSubmission.objects.filter(
+        quest__creator=request.user,
+        learner__profile__role='STUDENT',
+        learner__profile__teacher=request.user,
+    ).annotate(
+        answer_count=Count('answers', distinct=True),
+        correct_count=Count(
+            'answers',
+            filter=Q(answers__is_correct=True),
+            distinct=True,
+        ),
+    ).select_related('quest').order_by('submitted_at', 'pk')
+    for submission in submissions:
+        submission.star_rating = _star_rating(
+            submission.correct_count,
+            submission.answer_count,
+        )
+        submission.star_display = (
+            '\u2605' * submission.star_rating
+            + '\u2606' * (3 - submission.star_rating)
+        )
+        submissions_by_learner.setdefault(submission.learner_id, []).append(submission)
+    for student in students:
+        student['quest_submissions'] = submissions_by_learner.get(student['learner_id'], [])
     return render(request, 'accounts/teacher_activity.html', {
         'students': students,
     })
@@ -459,10 +484,34 @@ def student_progress(request):
         quest__creator_id=profile.teacher_id,
     ).annotate(
         answer_count=Count('answers', distinct=True),
+        correct_count=Count(
+            'answers',
+            filter=Q(answers__is_correct=True),
+            distinct=True,
+        ),
     ).select_related('quest').order_by('submitted_at', 'pk')
+    for submission in submissions:
+        submission.star_rating = _star_rating(
+            submission.correct_count,
+            submission.answer_count,
+        )
+        submission.star_display = (
+            '\u2605' * submission.star_rating
+            + '\u2606' * (3 - submission.star_rating)
+        )
     return render(request, 'accounts/student_progress.html', {
         'submissions': submissions,
     })
+
+
+def _star_rating(correct_count, answer_count):
+    if answer_count <= 0 or correct_count <= 0:
+        return 0
+    if correct_count == answer_count:
+        return 3
+    if correct_count * 2 >= answer_count:
+        return 2
+    return 1
 
 
 def _save_question_formset(question_formset):

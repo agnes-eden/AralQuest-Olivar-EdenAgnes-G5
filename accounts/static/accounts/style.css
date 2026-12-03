@@ -331,6 +331,40 @@ select:focus {
     font-size: 1.2rem;
 }
 
+.quest-card-title {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+.quest-card-title h2 {
+    flex: 1;
+    margin: 0;
+}
+
+.progress-stars {
+    flex-shrink: 0;
+    color: #d99a00;
+    font-size: 1.1rem;
+    letter-spacing: 0.08em;
+    white-space: nowrap;
+}
+
+.student-quest-scores {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 220px;
+}
+
+.student-quest-score {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+}
+
 .quest-card .eyebrow {
     margin-bottom: 8px;
 }

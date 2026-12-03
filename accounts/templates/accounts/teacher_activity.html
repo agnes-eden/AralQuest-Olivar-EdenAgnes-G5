@@ -21,6 +21,7 @@
                     <th>Quests attempted</th>
                     <th>Quest submissions</th>
                     <th>Correct responses</th>
+                    <th>Quest scores</th>
                     <th>Latest activity</th>
                 </tr>
             </thead>
@@ -31,6 +32,16 @@
                         <td>{{ student.quests_attempted }}</td>
                         <td>{{ student.attempt_count }}</td>
                         <td>{{ student.correct_count }}</td>
+                        <td>
+                            <div class="student-quest-scores">
+                                {% for submission in student.quest_submissions %}
+                                    <div class="student-quest-score">
+                                        <span>{{ submission.quest.title }} · {{ submission.correct_count }}/{{ submission.answer_count }}</span>
+                                        <span class="progress-stars" role="img" aria-label="{{ submission.star_rating }} out of 3 stars">{{ submission.star_display }}</span>
+                                    </div>
+                                {% endfor %}
+                            </div>
+                        </td>
                         <td>{{ student.last_activity|date:"M j, Y g:i a" }}</td>
                     </tr>
                 {% endfor %}

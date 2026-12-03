@@ -15,7 +15,7 @@ from .models import (
     QuestSubmission,
     UserProfile,
 )
-from .views import server_error
+from .views import _star_rating, server_error
 
 
 User = get_user_model()
@@ -228,6 +228,49 @@ class LearningQuestTests(TestCase):
     def assign_student(self, student, teacher):
         student.profile.teacher = teacher
         student.profile.save(update_fields=('teacher',))
+
+    def test_star_rating_score_thresholds(self):
+        cases = (
+            (0, 0, 0),
+            (0, 5, 0),
+            (1, 5, 1),
+            (2, 5, 1),
+            (3, 5, 2),
+            (4, 5, 2),
+            (5, 5, 3),
+            (1, 2, 2),
+            (2, 4, 2),
+        )
+
+        for correct_count, answer_count, expected_stars in cases:
+            with self.subTest(correct_count=correct_count, answer_count=answer_count):
+                self.assertEqual(
+                    _star_rating(correct_count, answer_count),
+                    expected_stars,
+                )
+
+    def test_student_progress_displays_score_and_stars(self):
+        teacher = self.create_user('score_teacher', 'TEACHER')
+        learner = self.create_user('score_learner', 'STUDENT')
+        self.assign_student(learner, teacher)
+        quest = self.create_quest(teacher, is_published=True)
+        question = quest.questions.first()
+        submission = QuestSubmission.objects.create(learner=learner, quest=quest)
+        QuestAttempt.objects.create(
+            learner=learner,
+            quest=quest,
+            question=question,
+            submission=submission,
+            selected_answer=question.correct_answer,
+            is_correct=True,
+        )
+        self.client.force_login(learner)
+
+        response = self.client.get(reverse('student_progress'))
+
+        self.assertContains(response, 'Score: 1 of 1 correct')
+        self.assertContains(response, 'aria-label="3 out of 3 stars"')
+        self.assertContains(response, '★★★')
 
     def test_database_rejects_invalid_quest_and_question_values(self):
         teacher = self.create_user('constraint_teacher', 'TEACHER')
@@ -465,10 +508,16 @@ class LearningQuestTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, learner.username)
         self.assertNotContains(response, other_learner.username)
-        activity = response.context['students'].get()
+        activity = response.context['students'][0]
         self.assertEqual(activity['quests_attempted'], 2)
         self.assertEqual(activity['attempt_count'], 2)
         self.assertEqual(activity['correct_count'], 1)
+        self.assertEqual(
+            [submission.star_rating for submission in activity['quest_submissions']],
+            [3, 0],
+        )
+        self.assertContains(response, '3 out of 3 stars')
+        self.assertContains(response, '0 out of 3 stars')
 
     def test_student_cannot_view_teacher_activity(self):
         learner = self.create_user('learner', 'STUDENT')

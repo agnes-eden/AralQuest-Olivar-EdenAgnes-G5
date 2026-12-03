@@ -17,9 +17,12 @@
         {% for submission in submissions %}
             <article class="quest-card">
                 <p class="eyebrow">{{ submission.quest.get_subject_display }} · Grade {{ submission.quest.grade_level }}</p>
-                <h2>{{ submission.quest.title }}</h2>
+                <div class="quest-card-title">
+                    <h2>{{ submission.quest.title }}</h2>
+                    <span class="progress-stars" role="img" aria-label="{{ submission.star_rating }} out of 3 stars">{{ submission.star_display }}</span>
+                </div>
                 <p class="muted">Attempt {{ forloop.counter }} · {{ submission.submitted_at|date:"M j, Y g:i a" }}</p>
-                <p>{{ submission.answer_count }} answer{{ submission.answer_count|pluralize }} submitted</p>
+                <p>Score: {{ submission.correct_count }} of {{ submission.answer_count }} correct</p>
                 <a href="{% url 'quest_play' submission.quest.pk %}">Try again</a>
             </article>
         {% endfor %}

@@ -1,8 +1,9 @@
 from django import forms
 from django.contrib.auth.forms import UserCreationForm
 from django.contrib.auth.models import User
+from django.forms import inlineformset_factory
 
-from .models import LearningQuest, UserProfile
+from .models import LearningQuest, QuestQuestion, UserProfile
 
 
 class RegistrationForm(UserCreationForm):
@@ -64,15 +65,25 @@ class LearningQuestForm(forms.ModelForm):
             'title',
             'subject',
             'grade_level',
+            'is_published',
+        )
+
+
+class QuestQuestionForm(forms.ModelForm):
+    class Meta:
+        model = QuestQuestion
+        fields = (
+            'story',
+            'image',
             'question',
             'choice_a',
             'choice_b',
             'choice_c',
             'choice_d',
             'correct_answer',
-            'is_published',
         )
         widgets = {
+            'story': forms.Textarea(attrs={'rows': 4}),
             'question': forms.Textarea(attrs={'rows': 3}),
         }
 
@@ -91,12 +102,25 @@ class LearningQuestForm(forms.ModelForm):
         return cleaned_data
 
 
-class QuestAnswerForm(forms.Form):
-    answer = forms.ChoiceField(
-        label='Choose your answer',
-        widget=forms.RadioSelect,
-    )
+QuestQuestionFormSet = inlineformset_factory(
+    LearningQuest,
+    QuestQuestion,
+    form=QuestQuestionForm,
+    extra=0,
+    min_num=1,
+    validate_min=True,
+)
 
-    def __init__(self, *args, quest, **kwargs):
+
+class QuestSubmissionForm(forms.Form):
+    def __init__(self, *args, questions, **kwargs):
         super().__init__(*args, **kwargs)
-        self.fields['answer'].choices = quest.answer_options()
+        self.question_fields = {}
+        for question in questions:
+            field_name = f'question_{question.pk}'
+            self.fields[field_name] = forms.ChoiceField(
+                label='Choose your answer',
+                choices=question.answer_options(),
+                widget=forms.RadioSelect,
+            )
+            self.question_fields[question.pk] = self[field_name]

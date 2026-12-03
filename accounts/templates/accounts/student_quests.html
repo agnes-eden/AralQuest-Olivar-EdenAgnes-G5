@@ -18,9 +18,12 @@
             <article class="quest-card">
                 <p class="eyebrow">{{ quest.get_subject_display }} · Grade {{ quest.grade_level }}</p>
                 <h2>{{ quest.title }}</h2>
-                <p>{{ quest.question|truncatewords:22 }}</p>
-                {% if quest.user_attempt %}
-                    <p class="muted">{% if quest.user_attempt.is_correct %}Completed · 1 point{% else %}Tried · give it another go{% endif %}</p>
+                <p>{{ quest.question_count }} story question{{ quest.question_count|pluralize }}</p>
+                {% if quest.question_preview %}
+                    <p>{{ quest.question_preview|truncatewords:22 }}</p>
+                {% endif %}
+                {% if quest.user_submission %}
+                    <p class="muted">Previously submitted · try again whenever you are ready.</p>
                 {% endif %}
                 <a class="button button-primary" href="{% url 'quest_play' quest.pk %}">Play quest</a>
             </article>

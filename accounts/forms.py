@@ -45,6 +45,18 @@ class UserProfileForm(forms.ModelForm):
         fields = ('grade_level', 'school_name', 'avatar')
 
 
+class StudentSearchForm(forms.Form):
+    query = forms.CharField(
+        label='Search students',
+        max_length=100,
+        required=False,
+        widget=forms.TextInput(attrs={
+            'list': 'student-suggestions',
+            'autocomplete': 'off',
+        }),
+    )
+
+
 class LearningQuestForm(forms.ModelForm):
     class Meta:
         model = LearningQuest

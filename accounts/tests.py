@@ -161,6 +161,10 @@ class LearningQuestTests(TestCase):
         data.update(overrides)
         return LearningQuest.objects.create(creator=creator, **data)
 
+    def assign_student(self, student, teacher):
+        student.profile.teacher = teacher
+        student.profile.save(update_fields=('teacher',))
+
     def test_database_rejects_invalid_quest_choice_values(self):
         teacher = self.create_user('constraint_teacher', 'TEACHER')
         invalid_values = (
@@ -192,6 +196,7 @@ class LearningQuestTests(TestCase):
     def test_teacher_can_create_edit_view_results_and_delete_own_quest(self):
         teacher = self.create_user('teacher', 'TEACHER')
         learner = self.create_user('learner', 'STUDENT')
+        self.assign_student(learner, teacher)
         self.client.force_login(teacher)
 
         response = self.client.post(reverse('quest_create'), {
@@ -246,6 +251,7 @@ class LearningQuestTests(TestCase):
         other_teacher = self.create_user('other_teacher', 'TEACHER')
         learner = self.create_user('learner', 'STUDENT')
         other_learner = self.create_user('other_learner', 'STUDENT')
+        self.assign_student(learner, teacher)
         first_quest = self.create_quest(teacher)
         second_quest = self.create_quest(
             teacher,
@@ -338,6 +344,7 @@ class LearningQuestTests(TestCase):
     def test_student_answer_history_keeps_each_attempt(self):
         teacher = self.create_user('teacher', 'TEACHER')
         learner = self.create_user('learner', 'STUDENT')
+        self.assign_student(learner, teacher)
         quest = self.create_quest(teacher)
         self.client.force_login(learner)
 
@@ -368,6 +375,7 @@ class LearningQuestTests(TestCase):
         teacher = self.create_user('teacher', 'TEACHER')
         other_teacher = self.create_user('other_teacher', 'TEACHER')
         learner = self.create_user('learner', 'STUDENT')
+        self.assign_student(learner, teacher)
         quest = self.create_quest(teacher)
 
         self.client.force_login(learner)
@@ -383,6 +391,7 @@ class LearningQuestTests(TestCase):
     def test_invalid_answer_is_not_saved(self):
         teacher = self.create_user('teacher', 'TEACHER')
         learner = self.create_user('learner', 'STUDENT')
+        self.assign_student(learner, teacher)
         quest = self.create_quest(teacher)
         self.client.force_login(learner)
 
@@ -417,6 +426,7 @@ class LearningQuestTests(TestCase):
         teacher = self.create_user('teacher', 'TEACHER')
         learner = self.create_user('learner', 'STUDENT')
         other_learner = self.create_user('other_learner', 'STUDENT')
+        self.assign_student(learner, teacher)
         grade_three_quest = self.create_quest(teacher)
         grade_four_quest = self.create_quest(
             teacher,
@@ -442,6 +452,175 @@ class LearningQuestTests(TestCase):
         self.assertNotContains(quests_response, unpublished_quest.title)
         progress_response = self.client.get(reverse('student_progress'))
         self.assertNotContains(progress_response, grade_three_quest.title)
+
+    def test_student_can_only_access_assigned_teachers_quests(self):
+        teacher = self.create_user('teacher', 'TEACHER')
+        other_teacher = self.create_user('other_teacher', 'TEACHER')
+        learner = self.create_user('learner', 'STUDENT')
+        assigned_quest = self.create_quest(teacher)
+        other_quest = self.create_quest(other_teacher, title='Another Teacher Quest')
+        self.assign_student(learner, teacher)
+        self.client.force_login(learner)
+
+        quests_response = self.client.get(reverse('student_quests'))
+        self.assertContains(quests_response, assigned_quest.title)
+        self.assertNotContains(quests_response, other_quest.title)
+        self.assertEqual(
+            self.client.get(reverse('quest_play', args=[other_quest.pk])).status_code,
+            404,
+        )
+        self.assertEqual(
+            self.client.get(reverse('quest_play', args=[assigned_quest.pk])).status_code,
+            200,
+        )
+
+    def test_removing_student_revokes_quest_access_but_keeps_attempts(self):
+        teacher = self.create_user('teacher', 'TEACHER')
+        learner = self.create_user('learner', 'STUDENT')
+        self.assign_student(learner, teacher)
+        quest = self.create_quest(teacher)
+        attempt = QuestAttempt.objects.create(
+            learner=learner,
+            quest=quest,
+            selected_answer='B',
+            is_correct=True,
+        )
+        self.client.force_login(teacher)
+
+        response = self.client.post(reverse('teacher_students'), {
+            'action': 'remove',
+            'student_profile_id': learner.profile.pk,
+        })
+
+        self.assertRedirects(response, reverse('teacher_students'))
+        learner.profile.refresh_from_db()
+        self.assertIsNone(learner.profile.teacher)
+        self.assertTrue(QuestAttempt.objects.filter(pk=attempt.pk).exists())
+        self.client.force_login(learner)
+        self.assertEqual(
+            self.client.get(reverse('quest_play', args=[quest.pk])).status_code,
+            404,
+        )
+
+
+class TeacherRosterTests(TestCase):
+    def create_user(self, username, role='STUDENT'):
+        user = User.objects.create_user(
+            username=username,
+            email=f'{username}@example.com',
+            password='Safe-Test-Password-519!',
+        )
+        UserProfile.objects.create(user=user, role=role, grade_level=3)
+        return user
+
+    def test_teacher_can_search_add_and_remove_unassigned_students(self):
+        teacher = self.create_user('teacher', 'TEACHER')
+        student = self.create_user('learner')
+        self.client.force_login(teacher)
+
+        response = self.client.get(
+            reverse('teacher_students'),
+            {'query': student.username},
+        )
+        self.assertContains(response, student.username)
+        self.assertContains(response, 'list="student-suggestions"')
+        self.assertContains(response, 'accounts/student_search.js')
+
+        response = self.client.post(reverse('teacher_students'), {
+            'action': 'add',
+            'student_profile_id': student.profile.pk,
+        })
+        self.assertRedirects(response, reverse('teacher_students'))
+        student.profile.refresh_from_db()
+        self.assertEqual(student.profile.teacher, teacher)
+
+        response = self.client.get(
+            reverse('teacher_students'),
+            {'query': student.username},
+        )
+        self.assertEqual(len(response.context['search_results']), 0)
+        self.assertContains(response, 'No unassigned students matched your search.')
+
+        response = self.client.post(reverse('teacher_students'), {
+            'action': 'remove',
+            'student_profile_id': student.profile.pk,
+        })
+        self.assertRedirects(response, reverse('teacher_students'))
+        student.profile.refresh_from_db()
+        self.assertIsNone(student.profile.teacher)
+
+    def test_teacher_cannot_add_assigned_student_or_remove_another_teachers_student(self):
+        teacher = self.create_user('teacher', 'TEACHER')
+        other_teacher = self.create_user('other_teacher', 'TEACHER')
+        student = self.create_user('learner')
+        student.profile.teacher = other_teacher
+        student.profile.save(update_fields=('teacher',))
+        self.client.force_login(teacher)
+
+        response = self.client.post(reverse('teacher_students'), {
+            'action': 'add',
+            'student_profile_id': student.profile.pk,
+        })
+        self.assertEqual(response.status_code, 404)
+
+        response = self.client.post(reverse('teacher_students'), {
+            'action': 'remove',
+            'student_profile_id': student.profile.pk,
+        })
+        self.assertEqual(response.status_code, 404)
+        student.profile.refresh_from_db()
+        self.assertEqual(student.profile.teacher, other_teacher)
+
+    def test_teacher_search_suggestions_match_names_and_exclude_assigned_students(self):
+        teacher = self.create_user('teacher', 'TEACHER')
+        available_student = self.create_user('april_student')
+        available_student.first_name = 'April'
+        available_student.last_name = 'Garcia'
+        available_student.save(update_fields=('first_name', 'last_name'))
+        assigned_student = self.create_user('another_student')
+        assigned_student.first_name = 'Ariana'
+        assigned_student.save(update_fields=('first_name',))
+        assigned_student.profile.teacher = teacher
+        assigned_student.profile.save(update_fields=('teacher',))
+        self.client.force_login(teacher)
+
+        response = self.client.get(
+            reverse('teacher_student_suggestions'),
+            {'q': 'A'},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {
+            'suggestions': [{
+                'value': 'April Garcia',
+                'label': 'April Garcia (@april_student)',
+            }],
+        })
+        response = self.client.get(
+            reverse('teacher_students'),
+            {'query': 'April Garcia'},
+        )
+        self.assertContains(response, 'april_student')
+        self.assertEqual(len(response.context['search_results']), 1)
+
+    def test_student_cannot_read_teacher_search_suggestions(self):
+        student = self.create_user('student')
+        self.client.force_login(student)
+
+        response = self.client.get(
+            reverse('teacher_student_suggestions'),
+            {'q': 'A'},
+        )
+
+        self.assertEqual(response.status_code, 302)
+
+    def test_student_cannot_manage_roster(self):
+        student = self.create_user('student')
+        self.client.force_login(student)
+
+        response = self.client.get(reverse('teacher_students'))
+
+        self.assertEqual(response.status_code, 302)
 
 
 class ErrorPageTests(TestCase):

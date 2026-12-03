@@ -1,0 +1,113 @@
+{% extends 'accounts/base.html' %}
+{% load static %}
+
+{% block title %}Manage students | AralQuest{% endblock %}
+
+{% block content %}
+<section class="page-heading">
+    <div>
+        <p class="eyebrow">Teacher space</p>
+        <h1>Manage your students</h1>
+        <p class="muted">Only students in your class can access your published quests.</p>
+    </div>
+    <a class="button button-secondary" href="{% url 'teacher_dashboard' %}">Back to dashboard</a>
+</section>
+
+<section class="form-card">
+    <h2>Find a student to add</h2>
+    <p class="muted">Search by username, first name, or last name. Only unassigned student accounts appear.</p>
+    <form method="get">
+        <p>
+            {{ search_form.query.label_tag }}
+            {{ search_form.query }}
+            {{ search_form.query.errors }}
+            <datalist id="student-suggestions"></datalist>
+            <span id="student-search-status" class="muted" role="status" aria-live="polite"></span>
+        </p>
+        <button class="button button-primary" type="submit">Search</button>
+    </form>
+
+    {% if search_form.is_bound and search_form.is_valid and search_form.cleaned_data.query %}
+        {% if search_results %}
+            <div class="table-wrap">
+                <table class="results-table">
+                    <thead>
+                        <tr>
+                            <th>Student</th>
+                            <th>Username</th>
+                            <th>Grade</th>
+                            <th>Action</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for student in search_results %}
+                            <tr>
+                                <td>{% if student.user.first_name or student.user.last_name %}{{ student.user.first_name }} {{ student.user.last_name }}{% else %}{{ student.user.username }}{% endif %}</td>
+                                <td>{{ student.user.username }}</td>
+                                <td>{% if student.grade_level %}Grade {{ student.grade_level }}{% else %}Not set{% endif %}</td>
+                                <td>
+                                    <form method="post">
+                                        {% csrf_token %}
+                                        <input type="hidden" name="student_profile_id" value="{{ student.pk }}">
+                                        <button class="button button-primary" type="submit" name="action" value="add">Add to class</button>
+                                    </form>
+                                </td>
+                            </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        {% else %}
+            <p class="muted">No unassigned students matched your search.</p>
+        {% endif %}
+    {% endif %}
+</section>
+<script
+    src="{% static 'accounts/student_search.js' %}"
+    data-suggestions-url="{% url 'teacher_student_suggestions' %}"
+    defer
+></script>
+
+<section class="info-grid">
+    <article class="info-card">
+        <span class="card-label">Students in your class</span>
+        <strong>{{ students|length }}</strong>
+    </article>
+</section>
+
+{% if students %}
+    <div class="table-wrap">
+        <table class="results-table">
+            <thead>
+                <tr>
+                    <th>Student</th>
+                    <th>Username</th>
+                    <th>Grade</th>
+                    <th>Action</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for student in students %}
+                    <tr>
+                        <td>{% if student.user.first_name or student.user.last_name %}{{ student.user.first_name }} {{ student.user.last_name }}{% else %}{{ student.user.username }}{% endif %}</td>
+                        <td>{{ student.user.username }}</td>
+                        <td>{% if student.grade_level %}Grade {{ student.grade_level }}{% else %}Not set{% endif %}</td>
+                        <td>
+                            <form method="post">
+                                {% csrf_token %}
+                                <input type="hidden" name="student_profile_id" value="{{ student.pk }}">
+                                <button class="button button-danger" type="submit" name="action" value="remove">Remove</button>
+                            </form>
+                        </td>
+                    </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+{% else %}
+    <section class="empty-state">
+        <h2>Your class roster is empty</h2>
+        <p>Search for a registered student above to add them to your class.</p>
+    </section>
+{% endif %}
+{% endblock %}

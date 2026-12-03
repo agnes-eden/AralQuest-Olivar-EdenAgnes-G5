@@ -5,13 +5,15 @@ from django.contrib.auth import logout
 from django.contrib.auth.decorators import login_required
 from django.db import transaction
 from django.db.models import Count, F, Max, Q
+from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
-from django.views.decorators.http import require_POST, require_http_methods
+from django.views.decorators.http import require_GET, require_POST, require_http_methods
 
 from .forms import (
     LearningQuestForm,
     QuestAnswerForm,
     RegistrationForm,
+    StudentSearchForm,
     UserDetailsForm,
     UserProfileForm,
 )
@@ -86,6 +88,7 @@ def student_dashboard(request):
         'profile': profile,
         'quest_count': LearningQuest.objects.filter(
             is_published=True,
+            creator_id=profile.teacher_id,
             **({'grade_level': profile.grade_level} if profile.grade_level else {}),
         ).count(),
         'completed_count': QuestAttempt.objects.filter(learner=request.user).count(),
@@ -94,11 +97,116 @@ def student_dashboard(request):
 
 @role_required('TEACHER')
 def teacher_dashboard(request):
-    student_count = UserProfile.objects.filter(role='STUDENT').count()
+    student_count = UserProfile.objects.filter(
+        role='STUDENT',
+        teacher=request.user,
+    ).count()
     return render(request, 'accounts/teacher_dashboard.html', {
         'student_count': student_count,
         'quest_count': LearningQuest.objects.filter(creator=request.user).count(),
     })
+
+
+def _unassigned_students_matching(query, limit):
+    terms = query.split()
+    search = (
+        Q(user__username__icontains=query)
+        | Q(user__first_name__icontains=query)
+        | Q(user__last_name__icontains=query)
+    )
+    if len(terms) > 1:
+        search |= (
+            Q(
+                user__first_name__icontains=terms[0],
+                user__last_name__icontains=terms[-1],
+            )
+            | Q(
+                user__first_name__icontains=terms[-1],
+                user__last_name__icontains=terms[0],
+            )
+        )
+
+    return UserProfile.objects.filter(
+        role='STUDENT',
+        teacher__isnull=True,
+    ).filter(search).select_related('user').order_by(
+        'user__last_name',
+        'user__first_name',
+        'user__username',
+    )[:limit]
+
+
+@role_required('TEACHER')
+@require_http_methods(['GET', 'POST'])
+def teacher_students(request):
+    if request.method == 'POST':
+        action = request.POST.get('action')
+        profile_id = request.POST.get('student_profile_id')
+
+        if action == 'add':
+            with transaction.atomic():
+                student = get_object_or_404(
+                    UserProfile.objects.select_for_update(),
+                    pk=profile_id,
+                    role='STUDENT',
+                    teacher__isnull=True,
+                )
+                student.teacher = request.user
+                student.save(update_fields=('teacher', 'updated_at'))
+            messages.success(request, 'The student was added to your class.')
+        elif action == 'remove':
+            student = get_object_or_404(
+                UserProfile,
+                pk=profile_id,
+                role='STUDENT',
+                teacher=request.user,
+            )
+            student.teacher = None
+            student.save(update_fields=('teacher', 'updated_at'))
+            messages.success(request, 'The student was removed from your class.')
+        else:
+            messages.error(request, 'Choose a valid student roster action.')
+        return redirect('teacher_students')
+
+    search_form = StudentSearchForm(request.GET or None)
+    search_results = UserProfile.objects.none()
+    if search_form.is_valid():
+        query = search_form.cleaned_data['query'].strip()
+        if query:
+            search_results = _unassigned_students_matching(query, limit=25)
+
+    students = UserProfile.objects.filter(
+        role='STUDENT',
+        teacher=request.user,
+    ).select_related('user').order_by(
+        'user__last_name',
+        'user__first_name',
+        'user__username',
+    )
+    return render(request, 'accounts/teacher_students.html', {
+        'search_form': search_form,
+        'search_results': search_results,
+        'students': students,
+    })
+
+
+@role_required('TEACHER')
+@require_GET
+def teacher_student_suggestions(request):
+    search_form = StudentSearchForm({'query': request.GET.get('q', '')})
+    if not search_form.is_valid():
+        return JsonResponse({'suggestions': [], 'error': 'Search text is too long.'}, status=400)
+
+    query = search_form.cleaned_data['query'].strip()
+    suggestions = []
+    if query:
+        for student in _unassigned_students_matching(query, limit=10):
+            name = f'{student.user.first_name} {student.user.last_name}'.strip()
+            suggestions.append({
+                'value': name or student.user.username,
+                'label': f'{name or student.user.username} (@{student.user.username})',
+            })
+    return JsonResponse({'suggestions': suggestions})
 
 
 @role_required('TEACHER')
@@ -106,6 +214,7 @@ def teacher_activity(request):
     students = QuestAttempt.objects.filter(
         quest__creator=request.user,
         learner__profile__role='STUDENT',
+        learner__profile__teacher=request.user,
     ).values(
         'learner_id',
         username=F('learner__username'),
@@ -208,7 +317,10 @@ def quest_delete(request, quest_id):
 @role_required('TEACHER')
 def quest_results(request, quest_id):
     quest = get_object_or_404(LearningQuest, pk=quest_id, creator=request.user)
-    attempts = quest.attempts.select_related('learner').all()
+    attempts = quest.attempts.filter(
+        learner__profile__teacher=request.user,
+        learner__profile__role='STUDENT',
+    ).select_related('learner')
     return render(request, 'accounts/quest_results.html', {
         'quest': quest,
         'attempts': attempts,
@@ -218,7 +330,10 @@ def quest_results(request, quest_id):
 @role_required('STUDENT')
 def student_quests(request):
     profile, _ = UserProfile.objects.get_or_create(user=request.user)
-    quests = LearningQuest.objects.filter(is_published=True)
+    quests = LearningQuest.objects.filter(
+        is_published=True,
+        creator_id=profile.teacher_id,
+    )
     if profile.grade_level:
         quests = quests.filter(grade_level=profile.grade_level)
     quests = list(quests)
@@ -240,7 +355,11 @@ def student_quests(request):
 @require_http_methods(['GET', 'POST'])
 def quest_play(request, quest_id):
     profile, _ = UserProfile.objects.get_or_create(user=request.user)
-    quests = LearningQuest.objects.filter(pk=quest_id, is_published=True)
+    quests = LearningQuest.objects.filter(
+        pk=quest_id,
+        is_published=True,
+        creator_id=profile.teacher_id,
+    )
     if profile.grade_level:
         quests = quests.filter(grade_level=profile.grade_level)
     quest = get_object_or_404(quests)
@@ -279,8 +398,10 @@ def quest_play(request, quest_id):
 
 @role_required('STUDENT')
 def student_progress(request):
+    profile, _ = UserProfile.objects.get_or_create(user=request.user)
     attempts = QuestAttempt.objects.filter(
         learner=request.user,
         quest__is_published=True,
+        quest__creator_id=profile.teacher_id,
     ).select_related('quest').order_by('created_at', 'pk')
     return render(request, 'accounts/student_progress.html', {'attempts': attempts})

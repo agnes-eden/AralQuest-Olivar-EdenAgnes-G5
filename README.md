@@ -6,6 +6,8 @@ AralQuest is a Django learning application for Grade 3–4 students and teachers
 
 - Student registration, login, logout, and profile management
 - Separate student and teacher dashboards with role-based access
+- Teacher-managed class rosters with live student search suggestions, add, and remove actions
+- Published quests visible only to students assigned to the quest's teacher
 - Teacher-created quests in Reading, Language, or Math for Grade 3 or Grade 4
 - Quest create, read, update, and delete screens for the teacher who created each quest
 - Student quest browsing, answering, retries, and personal progress view
@@ -24,17 +26,19 @@ Each submitted answer is stored as a separate attempt, including retries. Studen
 
 1. Register an account; new registrations are assigned the Student role.
 2. Log in and set Grade 3 or Grade 4 in **My profile**.
-3. Open **Explore quests** and choose a published quest for that grade.
-4. Submit an answer, view feedback, retry if desired, and review saved results in **My progress**.
+3. Be added to a teacher's class roster.
+4. Open **Explore quests** and choose a published quest from that teacher for your grade.
+5. Submit an answer, view feedback, retry if desired, and review saved results in **My progress**.
 
 ### Teacher
 
 1. Register an account, then have an administrator assign its profile the Teacher role.
-2. Log in and open **Manage learning quests** from the teacher dashboard.
-3. Create and publish a quest with a subject, grade, question, four distinct answer choices, and the correct answer.
-4. Edit or delete that quest, open **View results** to review answers for one quest, or open **View student activity** to see learners who submitted answers across your quests.
+2. Log in and add registered students to your class from **Manage my students**.
+3. Open **Manage learning quests** from the teacher dashboard.
+4. Create and publish a quest with a subject, grade, question, four distinct answer choices, and the correct answer.
+5. Edit or delete that quest, open **View results** to review answers from your current students, or open **View student activity** to see activity across your quests.
 
-Teachers can only manage their own quests. Students can only play published quests; if a student has a grade set, only quests for that grade are shown. Every valid answer submission is saved as a separate result.
+Teachers can only manage their own quests and roster. A student can belong to one teacher's class at a time and can only play that teacher's published quests; if the student has a grade set, only quests for that grade are shown. Removing a student revokes access to the teacher's quests but preserves historical attempts. Every valid answer submission is saved as a separate result.
 
 ## Requirements
 

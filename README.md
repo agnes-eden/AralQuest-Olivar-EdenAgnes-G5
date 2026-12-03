@@ -1,6 +1,6 @@
 # AralQuest
 
-AralQuest is a Django learning application for Grade 3–4 students and teachers in the Philippines. Its core feature is a simple learning-quest flow: teachers publish short multiple-choice questions, students answer them and receive feedback, and teachers can review results for their quests.
+AralQuest is a Django learning application for Grade 3–4 students and teachers in the Philippines. Teachers publish story-based quests containing one or more multiple-choice questions. Students submit their answers for teacher review without immediate correct-or-wrong feedback.
 
 ## Current features
 
@@ -8,17 +8,17 @@ AralQuest is a Django learning application for Grade 3–4 students and teachers
 - Separate student and teacher dashboards with role-based access
 - Teacher-managed class rosters with live student search suggestions, add, and remove actions
 - Published quests visible only to students assigned to the quest's teacher
-- Teacher-created quests in Reading, Language, or Math for Grade 3 or Grade 4
+- Teacher-created Reading, Language, or Math quests with multiple story-question sets and optional pictures
 - Quest create, read, update, and delete screens for the teacher who created each quest
 - Student quest browsing, answering, retries, and personal progress view
-- Student progress and teacher results views showing saved answer attempts
+- Student progress and teacher results views showing saved quest submissions and per-question responses
 - Teacher activity overview listing students who submitted answers to the teacher's quests
 - Friendly 404 and 500 error pages that do not expose technical details
 - PostgreSQL persistence through Django models and migrations
 
 ### Progress-tracking scope
 
-Each submitted answer is stored as a separate attempt, including retries. Students can review their attempt history, and teachers can review attempts for quests they created and see a simple cross-quest activity summary. Competency/remediation analytics and offline/PWA functionality are not included yet.
+Each quest submission stores one response per story-question set, including retries. Students can review when they submitted a quest without seeing correctness feedback. Teachers can review correctness per question and see a simple cross-quest activity summary. Competency/remediation analytics and offline/PWA functionality are not included yet.
 
 ## User flows
 
@@ -28,17 +28,17 @@ Each submitted answer is stored as a separate attempt, including retries. Studen
 2. Log in and set Grade 3 or Grade 4 in **My profile**.
 3. Be added to a teacher's class roster.
 4. Open **Explore quests** and choose a published quest from that teacher for your grade.
-5. Submit an answer, view feedback, retry if desired, and review saved results in **My progress**.
+5. Answer each story question and submit the quest. Review submission history in **My progress**; correctness is available to the teacher for review.
 
 ### Teacher
 
 1. Register an account, then have an administrator assign its profile the Teacher role.
 2. Log in and add registered students to your class from **Manage my students**.
 3. Open **Manage learning quests** from the teacher dashboard.
-4. Create and publish a quest with a subject, grade, question, four distinct answer choices, and the correct answer.
+4. Create and publish a quest with a subject, grade, and one or more story sets. Each set has a story, optional picture, question, four distinct choices, and a correct answer.
 5. Edit or delete that quest, open **View results** to review answers from your current students, or open **View student activity** to see activity across your quests.
 
-Teachers can only manage their own quests and roster. A student can belong to one teacher's class at a time and can only play that teacher's published quests; if the student has a grade set, only quests for that grade are shown. Removing a student revokes access to the teacher's quests but preserves historical attempts. Every valid answer submission is saved as a separate result.
+Teachers can only manage their own quests and roster. A student can belong to one teacher's class at a time and can only play that teacher's published quests; if the student has a grade set, only quests for that grade are shown. Removing a student revokes access to the teacher's quests but preserves historical submissions. Correctness is stored for teacher review and is not shown to students after submission.
 
 ## Requirements
 

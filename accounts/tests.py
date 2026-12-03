@@ -1,9 +1,20 @@
+from io import BytesIO
+from tempfile import TemporaryDirectory
+
+from PIL import Image
 from django.test import TestCase, override_settings
 from django.contrib.auth import get_user_model
 from django.db import IntegrityError, transaction
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.urls import include, path, reverse
 
-from .models import LearningQuest, QuestAttempt, UserProfile
+from .models import (
+    LearningQuest,
+    QuestAttempt,
+    QuestQuestion,
+    QuestSubmission,
+    UserProfile,
+)
 from .views import server_error
 
 
@@ -147,10 +158,13 @@ class LearningQuestTests(TestCase):
         return user
 
     def create_quest(self, creator, **overrides):
-        data = {
+        quest_data = {
             'title': 'The Number Trail',
             'subject': 'MATH',
             'grade_level': 3,
+        }
+        question_data = {
+            'story': '',
             'question': 'What is 2 + 3?',
             'choice_a': '4',
             'choice_b': '5',
@@ -158,14 +172,64 @@ class LearningQuestTests(TestCase):
             'choice_d': '7',
             'correct_answer': 'B',
         }
+        question_fields = set(question_data)
+        for field, value in overrides.items():
+            if field in question_fields:
+                question_data[field] = value
+            else:
+                quest_data[field] = value
+        quest = LearningQuest.objects.create(creator=creator, **quest_data)
+        QuestQuestion.objects.create(
+            quest=quest,
+            position=1,
+            **question_data,
+        )
+        return quest
+
+    def create_attempt(self, learner, quest, selected_answer, is_correct, question=None):
+        question = question or quest.questions.first()
+        submission = QuestSubmission.objects.create(learner=learner, quest=quest)
+        return QuestAttempt.objects.create(
+            learner=learner,
+            quest=quest,
+            question=question,
+            submission=submission,
+            selected_answer=selected_answer,
+            is_correct=is_correct,
+        )
+
+    def quest_form_data(self, stories=None, **overrides):
+        if stories is None:
+            stories = [{
+                'story': '',
+                'question': 'What is 2 + 3?',
+                'choice_a': '4',
+                'choice_b': '5',
+                'choice_c': '6',
+                'choice_d': '7',
+                'correct_answer': 'B',
+            }]
+        data = {
+            'title': 'The Number Trail',
+            'subject': 'MATH',
+            'grade_level': 3,
+            'is_published': 'on',
+            'stories-TOTAL_FORMS': str(len(stories)),
+            'stories-INITIAL_FORMS': '0',
+            'stories-MIN_NUM_FORMS': '1',
+            'stories-MAX_NUM_FORMS': '1000',
+        }
+        for index, story in enumerate(stories):
+            for field, value in story.items():
+                data[f'stories-{index}-{field}'] = value
         data.update(overrides)
-        return LearningQuest.objects.create(creator=creator, **data)
+        return data
 
     def assign_student(self, student, teacher):
         student.profile.teacher = teacher
         student.profile.save(update_fields=('teacher',))
 
-    def test_database_rejects_invalid_quest_choice_values(self):
+    def test_database_rejects_invalid_quest_and_question_values(self):
         teacher = self.create_user('constraint_teacher', 'TEACHER')
         invalid_values = (
             {'subject': 'SCIENCE'},
@@ -183,68 +247,199 @@ class LearningQuestTests(TestCase):
         teacher = self.create_user('attempt_constraint_teacher', 'TEACHER')
         learner = self.create_user('attempt_constraint_learner', 'STUDENT')
         quest = self.create_quest(teacher)
+        question = quest.questions.first()
+        submission = QuestSubmission.objects.create(learner=learner, quest=quest)
 
         with self.assertRaises(IntegrityError):
             with transaction.atomic():
                 QuestAttempt.objects.create(
                     learner=learner,
                     quest=quest,
+                    question=question,
+                    submission=submission,
                     selected_answer='Z',
                     is_correct=False,
                 )
-                
+
     def test_teacher_can_create_edit_view_results_and_delete_own_quest(self):
         teacher = self.create_user('teacher', 'TEACHER')
         learner = self.create_user('learner', 'STUDENT')
         self.assign_student(learner, teacher)
         self.client.force_login(teacher)
 
-        response = self.client.post(reverse('quest_create'), {
-            'title': 'The Number Trail',
-            'subject': 'MATH',
-            'grade_level': 3,
+        story = {
+            'story': 'A student has two apples.',
             'question': 'What is 2 + 3?',
             'choice_a': '4',
             'choice_b': '5',
             'choice_c': '6',
             'choice_d': '7',
             'correct_answer': 'B',
-            'is_published': 'on',
-        })
+        }
+        response = self.client.post(
+            reverse('quest_create'),
+            self.quest_form_data(stories=[story]),
+        )
         self.assertRedirects(response, reverse('teacher_quests'))
         quest = LearningQuest.objects.get(title='The Number Trail')
         self.assertEqual(quest.creator, teacher)
+        self.assertEqual(quest.questions.count(), 1)
+        self.assertEqual(quest.questions.first().story, story['story'])
 
-        QuestAttempt.objects.create(
-            learner=learner,
-            quest=quest,
-            selected_answer='B',
-            is_correct=True,
-        )
+        self.create_attempt(learner, quest, selected_answer='B', is_correct=True)
         self.assertContains(
             self.client.get(reverse('quest_results', args=[quest.pk])),
             learner.username,
         )
 
-        response = self.client.post(reverse('quest_edit', args=[quest.pk]), {
-            'title': 'Addition Trail',
-            'subject': 'MATH',
-            'grade_level': 3,
-            'question': 'What is 2 + 3?',
-            'choice_a': '4',
-            'choice_b': '5',
-            'choice_c': '6',
-            'choice_d': '7',
-            'correct_answer': 'B',
-            'is_published': 'on',
-        })
+        updated_story = {**story, 'story': 'A learner has five apples.'}
+        response = self.client.post(
+            reverse('quest_edit', args=[quest.pk]),
+            self.quest_form_data(
+                stories=[updated_story],
+                title='Addition Trail',
+                **{
+                    'stories-INITIAL_FORMS': '1',
+                    'stories-0-id': str(quest.questions.first().pk),
+                },
+            ),
+        )
         self.assertRedirects(response, reverse('teacher_quests'))
         quest.refresh_from_db()
         self.assertEqual(quest.title, 'Addition Trail')
+        self.assertEqual(quest.questions.first().story, updated_story['story'])
 
         response = self.client.post(reverse('quest_delete', args=[quest.pk]))
         self.assertRedirects(response, reverse('teacher_quests'))
         self.assertFalse(LearningQuest.objects.filter(pk=quest.pk).exists())
+
+    def test_teacher_can_create_multiple_story_sets_with_an_image(self):
+        teacher = self.create_user('story_teacher', 'TEACHER')
+        self.client.force_login(teacher)
+        stories = [
+            {
+                'story': 'April found a basket of apples.',
+                'question': 'How many apples are there?',
+                'choice_a': '3',
+                'choice_b': '4',
+                'choice_c': '5',
+                'choice_d': '6',
+                'correct_answer': 'B',
+            },
+            {
+                'story': 'She gave one apple to her friend.',
+                'question': 'How many apples remain?',
+                'choice_a': '2',
+                'choice_b': '3',
+                'choice_c': '4',
+                'choice_d': '5',
+                'correct_answer': 'C',
+            },
+        ]
+        image_buffer = BytesIO()
+        Image.new('RGB', (1, 1), color='white').save(image_buffer, format='PNG')
+        uploaded_image = SimpleUploadedFile(
+            'apples.png',
+            image_buffer.getvalue(),
+            content_type='image/png',
+        )
+
+        with TemporaryDirectory() as media_root:
+            with override_settings(MEDIA_ROOT=media_root):
+                response = self.client.post(
+                    reverse('quest_create'),
+                    self.quest_form_data(stories=stories, **{
+                        'stories-0-image': uploaded_image,
+                    }),
+                )
+
+                self.assertRedirects(response, reverse('teacher_quests'))
+                quest = LearningQuest.objects.get(title='The Number Trail')
+                questions = list(quest.questions.all())
+
+                self.assertEqual(len(questions), 2)
+                self.assertEqual([question.position for question in questions], [1, 2])
+                self.assertEqual(
+                    [question.story for question in questions],
+                    [story['story'] for story in stories],
+                )
+                self.assertTrue(questions[0].image.name.startswith('quest_stories/'))
+
+    def test_student_submits_all_questions_without_seeing_correctness(self):
+        teacher = self.create_user('story_teacher', 'TEACHER')
+        learner = self.create_user('story_learner', 'STUDENT')
+        self.assign_student(learner, teacher)
+        quest = self.create_quest(teacher)
+        first_question = quest.questions.first()
+        second_question = QuestQuestion.objects.create(
+            quest=quest,
+            position=2,
+            story='There are five birds. Two fly away.',
+            question='How many birds remain?',
+            choice_a='2',
+            choice_b='3',
+            choice_c='4',
+            choice_d='5',
+            correct_answer='B',
+        )
+        self.client.force_login(learner)
+
+        response = self.client.get(reverse('quest_play', args=[quest.pk]))
+
+        self.assertContains(response, first_question.question)
+        self.assertContains(response, second_question.story)
+        self.assertContains(response, second_question.question)
+
+        response = self.client.post(
+            reverse('quest_play', args=[quest.pk]),
+            {
+                f'question_{first_question.pk}': 'B',
+                f'question_{second_question.pk}': 'A',
+            },
+            follow=True,
+        )
+
+        self.assertContains(response, 'Your answers were submitted.')
+        self.assertNotContains(response, 'Correct!')
+        self.assertNotContains(response, 'Wrong')
+        submission = QuestSubmission.objects.get(learner=learner, quest=quest)
+        answers = list(submission.answers.order_by('question__position'))
+        self.assertEqual(len(answers), 2)
+        self.assertEqual([answer.is_correct for answer in answers], [True, False])
+
+        self.client.force_login(teacher)
+        results_response = self.client.get(reverse('quest_results', args=[quest.pk]))
+        self.assertContains(results_response, '1 of 2 correct')
+        self.assertContains(results_response, 'Needs review')
+        self.assertContains(results_response, second_question.question)
+
+    def test_student_must_answer_every_story_question_in_one_submission(self):
+        teacher = self.create_user('story_teacher', 'TEACHER')
+        learner = self.create_user('story_learner', 'STUDENT')
+        self.assign_student(learner, teacher)
+        quest = self.create_quest(teacher)
+        first_question = quest.questions.first()
+        second_question = QuestQuestion.objects.create(
+            quest=quest,
+            position=2,
+            question='What is 4 + 1?',
+            choice_a='4',
+            choice_b='5',
+            choice_c='6',
+            choice_d='7',
+            correct_answer='B',
+        )
+        self.client.force_login(learner)
+
+        response = self.client.post(
+            reverse('quest_play', args=[quest.pk]),
+            {f'question_{first_question.pk}': 'B'},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'This field is required.')
+        self.assertFalse(QuestSubmission.objects.exists())
+        self.assertFalse(QuestAttempt.objects.exists())
 
     def test_teacher_activity_summarizes_students_on_only_their_quests(self):
         teacher = self.create_user('teacher', 'TEACHER')
@@ -260,24 +455,9 @@ class LearningQuestTests(TestCase):
         )
         other_quest = self.create_quest(other_teacher, title='Another Teacher Quest')
 
-        QuestAttempt.objects.create(
-            learner=learner,
-            quest=first_quest,
-            selected_answer='B',
-            is_correct=True,
-        )
-        QuestAttempt.objects.create(
-            learner=learner,
-            quest=second_quest,
-            selected_answer='A',
-            is_correct=False,
-        )
-        QuestAttempt.objects.create(
-            learner=other_learner,
-            quest=other_quest,
-            selected_answer='B',
-            is_correct=True,
-        )
+        self.create_attempt(learner, first_quest, 'B', True)
+        self.create_attempt(learner, second_quest, 'A', False)
+        self.create_attempt(other_learner, other_quest, 'B', True)
         self.client.force_login(teacher)
 
         response = self.client.get(reverse('teacher_activity'))
@@ -348,16 +528,29 @@ class LearningQuestTests(TestCase):
         quest = self.create_quest(teacher)
         self.client.force_login(learner)
 
-        response = self.client.post(reverse('quest_play', args=[quest.pk]), {'answer': 'A'})
-        self.assertRedirects(response, reverse('quest_play', args=[quest.pk]))
-        first_attempt = QuestAttempt.objects.get(learner=learner, quest=quest)
-        self.assertFalse(first_attempt.is_correct)
+        question = quest.questions.first()
+        first_response = self.client.post(
+            reverse('quest_play', args=[quest.pk]),
+            {f'question_{question.pk}': 'A'},
+            follow=True,
+        )
+        self.assertContains(first_response, 'Your answers were submitted.')
+        self.assertNotContains(first_response, 'Correct!')
+        self.assertNotContains(first_response, 'Wrong')
 
-        self.client.post(reverse('quest_play', args=[quest.pk]), {'answer': 'B'})
+        self.client.post(
+            reverse('quest_play', args=[quest.pk]),
+            {f'question_{question.pk}': 'B'},
+        )
+        submissions = QuestSubmission.objects.filter(
+            learner=learner,
+            quest=quest,
+        ).order_by('submitted_at', 'pk')
+        self.assertEqual(submissions.count(), 2)
         attempts = QuestAttempt.objects.filter(
             learner=learner,
             quest=quest,
-        ).order_by('created_at', 'pk')
+        ).order_by('submission__submitted_at', 'submission_id')
         self.assertEqual(attempts.count(), 2)
         self.assertEqual(
             list(attempts.values_list('selected_answer', flat=True)),
@@ -370,6 +563,7 @@ class LearningQuestTests(TestCase):
         progress_response = self.client.get(reverse('student_progress'))
         self.assertContains(progress_response, 'Attempt 1')
         self.assertContains(progress_response, 'Attempt 2')
+        self.assertNotContains(progress_response, 'Correct ·')
 
     def test_roles_and_ownership_are_enforced(self):
         teacher = self.create_user('teacher', 'TEACHER')
@@ -395,28 +589,34 @@ class LearningQuestTests(TestCase):
         quest = self.create_quest(teacher)
         self.client.force_login(learner)
 
-        response = self.client.post(reverse('quest_play', args=[quest.pk]), {'answer': 'Z'})
+        question = quest.questions.first()
+        response = self.client.post(
+            reverse('quest_play', args=[quest.pk]),
+            {f'question_{question.pk}': 'Z'},
+        )
 
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'Select a valid choice')
         self.assertFalse(QuestAttempt.objects.exists())
+        self.assertFalse(QuestSubmission.objects.exists())
 
     def test_teacher_cannot_create_quest_with_duplicate_answer_choices(self):
         teacher = self.create_user('teacher', 'TEACHER')
         self.client.force_login(teacher)
 
-        response = self.client.post(reverse('quest_create'), {
-            'title': 'The Number Trail',
-            'subject': 'MATH',
-            'grade_level': 3,
+        duplicate_choices = {
+            'story': '',
             'question': 'What is 2 + 3?',
             'choice_a': '5',
             'choice_b': '5',
             'choice_c': '6',
             'choice_d': '7',
             'correct_answer': 'A',
-            'is_published': 'on',
-        })
+        }
+        response = self.client.post(
+            reverse('quest_create'),
+            self.quest_form_data(stories=[duplicate_choices]),
+        )
 
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'Each answer choice must be different.')
@@ -438,12 +638,7 @@ class LearningQuestTests(TestCase):
             title='A Draft Quest',
             is_published=False,
         )
-        QuestAttempt.objects.create(
-            learner=other_learner,
-            quest=grade_three_quest,
-            selected_answer='B',
-            is_correct=True,
-        )
+        self.create_attempt(other_learner, grade_three_quest, 'B', True)
         self.client.force_login(learner)
 
         quests_response = self.client.get(reverse('student_quests'))
@@ -479,12 +674,7 @@ class LearningQuestTests(TestCase):
         learner = self.create_user('learner', 'STUDENT')
         self.assign_student(learner, teacher)
         quest = self.create_quest(teacher)
-        attempt = QuestAttempt.objects.create(
-            learner=learner,
-            quest=quest,
-            selected_answer='B',
-            is_correct=True,
-        )
+        attempt = self.create_attempt(learner, quest, 'B', True)
         self.client.force_login(teacher)
 
         response = self.client.post(reverse('teacher_students'), {

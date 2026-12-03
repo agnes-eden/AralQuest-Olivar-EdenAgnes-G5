@@ -66,12 +66,6 @@ class LearningQuest(models.Model):
     title = models.CharField(max_length=120)
     subject = models.CharField(max_length=10, choices=SUBJECT_CHOICES)
     grade_level = models.SmallIntegerField(choices=GRADE_CHOICES)
-    question = models.TextField()
-    choice_a = models.CharField(max_length=200)
-    choice_b = models.CharField(max_length=200)
-    choice_c = models.CharField(max_length=200)
-    choice_d = models.CharField(max_length=200)
-    correct_answer = models.CharField(max_length=1, choices=ANSWER_CHOICES)
     is_published = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -87,14 +81,49 @@ class LearningQuest(models.Model):
                 condition=Q(grade_level__in=[3, 4]),
                 name='valid_quest_grade_level',
             ),
-            models.CheckConstraint(
-                condition=Q(correct_answer__in=['A', 'B', 'C', 'D']),
-                name='valid_quest_correct_answer',
-            ),
         ]
 
     def __str__(self):
         return self.title
+
+
+class QuestQuestion(models.Model):
+    ANSWER_CHOICES = LearningQuest.ANSWER_CHOICES
+
+    quest = models.ForeignKey(
+        LearningQuest,
+        on_delete=models.CASCADE,
+        related_name='questions',
+    )
+    position = models.PositiveIntegerField(default=1)
+    story = models.TextField(blank=True)
+    image = models.ImageField(
+        upload_to='quest_stories/',
+        null=True,
+        blank=True,
+    )
+    question = models.TextField()
+    choice_a = models.CharField(max_length=200)
+    choice_b = models.CharField(max_length=200)
+    choice_c = models.CharField(max_length=200)
+    choice_d = models.CharField(max_length=200)
+    correct_answer = models.CharField(max_length=1, choices=ANSWER_CHOICES)
+
+    class Meta:
+        ordering = ('position', 'pk')
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(position__gte=1),
+                name='valid_question_position',
+            ),
+            models.CheckConstraint(
+                condition=Q(correct_answer__in=['A', 'B', 'C', 'D']),
+                name='valid_question_correct_answer',
+            ),
+        ]
+
+    def __str__(self):
+        return f'{self.quest.title} · Question {self.position}'
 
     def answer_options(self):
         return (
@@ -103,6 +132,26 @@ class LearningQuest(models.Model):
             ('C', self.choice_c),
             ('D', self.choice_d),
         )
+
+
+class QuestSubmission(models.Model):
+    learner = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        related_name='quest_submissions',
+    )
+    quest = models.ForeignKey(
+        LearningQuest,
+        on_delete=models.CASCADE,
+        related_name='submissions',
+    )
+    submitted_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ('-submitted_at', '-pk')
+
+    def __str__(self):
+        return f'{self.learner.username}: {self.quest.title}'
 
 
 class QuestAttempt(models.Model):
@@ -115,6 +164,16 @@ class QuestAttempt(models.Model):
         LearningQuest,
         on_delete=models.CASCADE,
         related_name='attempts',
+    )
+    question = models.ForeignKey(
+        QuestQuestion,
+        on_delete=models.CASCADE,
+        related_name='answers',
+    )
+    submission = models.ForeignKey(
+        QuestSubmission,
+        on_delete=models.CASCADE,
+        related_name='answers',
     )
     selected_answer = models.CharField(max_length=1, choices=LearningQuest.ANSWER_CHOICES)
     is_correct = models.BooleanField()
@@ -132,3 +191,9 @@ class QuestAttempt(models.Model):
 
     def __str__(self):
         return f"{self.learner.username}: {self.quest.title}"
+
+    @property
+    def selected_answer_text(self):
+        if self.question is None:
+            return ''
+        return dict(self.question.answer_options()).get(self.selected_answer, '')

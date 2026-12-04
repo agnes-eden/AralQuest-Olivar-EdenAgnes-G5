@@ -4,18 +4,35 @@ from django.contrib import messages
 from django.contrib.auth import logout
 from django.contrib.auth.decorators import login_required
 from django.db import transaction
-from django.db.models import Count, F, Max, Q
+from django.db.models import Count, F, Max, Prefetch, Q
+from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
-from django.views.decorators.http import require_POST, require_http_methods
+from django.views.decorators.http import require_GET, require_POST, require_http_methods
 
 from .forms import (
     LearningQuestForm,
-    QuestAnswerForm,
+    QuestQuestionFormSet,
+    QuestSubmissionForm,
     RegistrationForm,
+    StudentSearchForm,
     UserDetailsForm,
     UserProfileForm,
 )
-from .models import LearningQuest, QuestAttempt, UserProfile
+from .models import (
+    LearningQuest,
+    QuestAttempt,
+    QuestQuestion,
+    QuestSubmission,
+    UserProfile,
+)
+
+
+def page_not_found(request, exception):
+    return render(request, '404.html', status=404)
+
+
+def server_error(request):
+    return render(request, '500.html', status=500)
 
 
 def home(request):
@@ -78,26 +95,133 @@ def student_dashboard(request):
         'profile': profile,
         'quest_count': LearningQuest.objects.filter(
             is_published=True,
+            creator_id=profile.teacher_id,
             **({'grade_level': profile.grade_level} if profile.grade_level else {}),
         ).count(),
-        'completed_count': QuestAttempt.objects.filter(learner=request.user).count(),
+        'completed_count': QuestSubmission.objects.filter(learner=request.user).count(),
     })
 
 
 @role_required('TEACHER')
 def teacher_dashboard(request):
-    student_count = UserProfile.objects.filter(role='STUDENT').count()
+    student_count = UserProfile.objects.filter(
+        role='STUDENT',
+        teacher=request.user,
+    ).count()
     return render(request, 'accounts/teacher_dashboard.html', {
         'student_count': student_count,
         'quest_count': LearningQuest.objects.filter(creator=request.user).count(),
     })
 
 
+def _unassigned_students_matching(query, limit):
+    terms = query.split()
+    search = (
+        Q(user__username__icontains=query)
+        | Q(user__first_name__icontains=query)
+        | Q(user__last_name__icontains=query)
+    )
+    if len(terms) > 1:
+        search |= (
+            Q(
+                user__first_name__icontains=terms[0],
+                user__last_name__icontains=terms[-1],
+            )
+            | Q(
+                user__first_name__icontains=terms[-1],
+                user__last_name__icontains=terms[0],
+            )
+        )
+
+    return UserProfile.objects.filter(
+        role='STUDENT',
+        teacher__isnull=True,
+    ).filter(search).select_related('user').order_by(
+        'user__last_name',
+        'user__first_name',
+        'user__username',
+    )[:limit]
+
+
+@role_required('TEACHER')
+@require_http_methods(['GET', 'POST'])
+def teacher_students(request):
+    if request.method == 'POST':
+        action = request.POST.get('action')
+        profile_id = request.POST.get('student_profile_id')
+
+        if action == 'add':
+            with transaction.atomic():
+                student = get_object_or_404(
+                    UserProfile.objects.select_for_update(),
+                    pk=profile_id,
+                    role='STUDENT',
+                    teacher__isnull=True,
+                )
+                student.teacher = request.user
+                student.save(update_fields=('teacher', 'updated_at'))
+            messages.success(request, 'The student was added to your class.')
+        elif action == 'remove':
+            student = get_object_or_404(
+                UserProfile,
+                pk=profile_id,
+                role='STUDENT',
+                teacher=request.user,
+            )
+            student.teacher = None
+            student.save(update_fields=('teacher', 'updated_at'))
+            messages.success(request, 'The student was removed from your class.')
+        else:
+            messages.error(request, 'Choose a valid student roster action.')
+        return redirect('teacher_students')
+
+    search_form = StudentSearchForm(request.GET or None)
+    search_results = UserProfile.objects.none()
+    if search_form.is_valid():
+        query = search_form.cleaned_data['query'].strip()
+        if query:
+            search_results = _unassigned_students_matching(query, limit=25)
+
+    students = UserProfile.objects.filter(
+        role='STUDENT',
+        teacher=request.user,
+    ).select_related('user').order_by(
+        'user__last_name',
+        'user__first_name',
+        'user__username',
+    )
+    return render(request, 'accounts/teacher_students.html', {
+        'search_form': search_form,
+        'search_results': search_results,
+        'students': students,
+    })
+
+
+@role_required('TEACHER')
+@require_GET
+def teacher_student_suggestions(request):
+    search_form = StudentSearchForm({'query': request.GET.get('q', '')})
+    if not search_form.is_valid():
+        return JsonResponse({'suggestions': [], 'error': 'Search text is too long.'}, status=400)
+
+    query = search_form.cleaned_data['query'].strip()
+    suggestions = []
+    if query:
+        for student in _unassigned_students_matching(query, limit=10):
+            name = f'{student.user.first_name} {student.user.last_name}'.strip()
+            suggestions.append({
+                'value': name or student.user.username,
+                'label': f'{name or student.user.username} (@{student.user.username})',
+            })
+    return JsonResponse({'suggestions': suggestions})
+
+
 @role_required('TEACHER')
 def teacher_activity(request):
-    students = QuestAttempt.objects.filter(
+    students = list(QuestAttempt.objects.filter(
         quest__creator=request.user,
         learner__profile__role='STUDENT',
+        learner__profile__teacher=request.user,
     ).values(
         'learner_id',
         username=F('learner__username'),
@@ -105,10 +229,35 @@ def teacher_activity(request):
         last_name=F('learner__last_name'),
     ).annotate(
         quests_attempted=Count('quest_id', distinct=True),
-        attempt_count=Count('pk'),
+        attempt_count=Count('submission_id', distinct=True),
         correct_count=Count('pk', filter=Q(is_correct=True)),
         last_activity=Max('created_at'),
-    ).order_by('-last_activity', 'last_name', 'first_name', 'username')
+    ).order_by('-last_activity', 'last_name', 'first_name', 'username'))
+    submissions_by_learner = {}
+    submissions = QuestSubmission.objects.filter(
+        quest__creator=request.user,
+        learner__profile__role='STUDENT',
+        learner__profile__teacher=request.user,
+    ).annotate(
+        answer_count=Count('answers', distinct=True),
+        correct_count=Count(
+            'answers',
+            filter=Q(answers__is_correct=True),
+            distinct=True,
+        ),
+    ).select_related('quest').order_by('submitted_at', 'pk')
+    for submission in submissions:
+        submission.star_rating = _star_rating(
+            submission.correct_count,
+            submission.answer_count,
+        )
+        submission.star_display = (
+            '\u2605' * submission.star_rating
+            + '\u2606' * (3 - submission.star_rating)
+        )
+        submissions_by_learner.setdefault(submission.learner_id, []).append(submission)
+    for student in students:
+        student['quest_submissions'] = submissions_by_learner.get(student['learner_id'], [])
     return render(request, 'accounts/teacher_activity.html', {
         'students': students,
     })
@@ -149,7 +298,8 @@ def profile(request):
 @role_required('TEACHER')
 def teacher_quests(request):
     quests = LearningQuest.objects.filter(creator=request.user).annotate(
-        attempt_count=Count('attempts'),
+        question_count=Count('questions', distinct=True),
+        submission_count=Count('submissions', distinct=True),
     )
     return render(request, 'accounts/teacher_quests.html', {'quests': quests})
 
@@ -157,15 +307,26 @@ def teacher_quests(request):
 @role_required('TEACHER')
 @require_http_methods(['GET', 'POST'])
 def quest_create(request):
-    form = LearningQuestForm(request.POST or None)
-    if request.method == 'POST' and form.is_valid():
-        quest = form.save(commit=False)
-        quest.creator = request.user
-        quest.save()
-        messages.success(request, 'Your learning quest has been created.')
-        return redirect('teacher_quests')
+    quest = LearningQuest(creator=request.user)
+    form = LearningQuestForm(request.POST or None, instance=quest)
+    question_formset = QuestQuestionFormSet(
+        request.POST or None,
+        request.FILES or None,
+        instance=quest,
+        prefix='stories',
+    )
+    if request.method == 'POST':
+        form_is_valid = form.is_valid()
+        formset_is_valid = question_formset.is_valid()
+        if form_is_valid and formset_is_valid:
+            with transaction.atomic():
+                quest = form.save()
+                _save_question_formset(question_formset)
+            messages.success(request, 'Your learning quest has been created.')
+            return redirect('teacher_quests')
     return render(request, 'accounts/quest_form.html', {
         'form': form,
+        'question_formset': question_formset,
         'page_title': 'Create a learning quest',
     })
 
@@ -175,12 +336,24 @@ def quest_create(request):
 def quest_edit(request, quest_id):
     quest = get_object_or_404(LearningQuest, pk=quest_id, creator=request.user)
     form = LearningQuestForm(request.POST or None, instance=quest)
-    if request.method == 'POST' and form.is_valid():
-        form.save()
-        messages.success(request, 'Your learning quest has been updated.')
-        return redirect('teacher_quests')
+    question_formset = QuestQuestionFormSet(
+        request.POST or None,
+        request.FILES or None,
+        instance=quest,
+        prefix='stories',
+    )
+    if request.method == 'POST':
+        form_is_valid = form.is_valid()
+        formset_is_valid = question_formset.is_valid()
+        if form_is_valid and formset_is_valid:
+            with transaction.atomic():
+                form.save()
+                _save_question_formset(question_formset)
+            messages.success(request, 'Your learning quest has been updated.')
+            return redirect('teacher_quests')
     return render(request, 'accounts/quest_form.html', {
         'form': form,
+        'question_formset': question_formset,
         'page_title': 'Edit learning quest',
         'quest': quest,
     })
@@ -200,28 +373,52 @@ def quest_delete(request, quest_id):
 @role_required('TEACHER')
 def quest_results(request, quest_id):
     quest = get_object_or_404(LearningQuest, pk=quest_id, creator=request.user)
-    attempts = quest.attempts.select_related('learner').all()
+    submissions = quest.submissions.filter(
+        learner__profile__teacher=request.user,
+        learner__profile__role='STUDENT',
+    ).annotate(
+        answer_count=Count('answers', distinct=True),
+        correct_count=Count(
+            'answers',
+            filter=Q(answers__is_correct=True),
+            distinct=True,
+        ),
+    ).select_related('learner').prefetch_related(
+        Prefetch(
+            'answers',
+            queryset=QuestAttempt.objects.select_related('question').order_by(
+                'question__position',
+                'pk',
+            ),
+        ),
+    )
     return render(request, 'accounts/quest_results.html', {
         'quest': quest,
-        'attempts': attempts,
+        'submissions': submissions,
     })
 
 
 @role_required('STUDENT')
 def student_quests(request):
     profile, _ = UserProfile.objects.get_or_create(user=request.user)
-    quests = LearningQuest.objects.filter(is_published=True)
+    quests = LearningQuest.objects.filter(
+        is_published=True,
+        creator_id=profile.teacher_id,
+    )
     if profile.grade_level:
         quests = quests.filter(grade_level=profile.grade_level)
-    quests = list(quests)
-    attempts = {}
-    for attempt in QuestAttempt.objects.filter(
+    quests = list(quests.prefetch_related('questions'))
+    latest_submissions = {}
+    for submission in QuestSubmission.objects.filter(
         learner=request.user,
         quest__in=quests,
-    ).order_by('-created_at', '-pk'):
-        attempts.setdefault(attempt.quest_id, attempt)
+    ).order_by('-submitted_at', '-pk'):
+        latest_submissions.setdefault(submission.quest_id, submission)
     for quest in quests:
-        quest.user_attempt = attempts.get(quest.pk)
+        quest.user_submission = latest_submissions.get(quest.pk)
+        questions = list(quest.questions.all())
+        quest.question_count = len(questions)
+        quest.question_preview = questions[0].question if questions else ''
     return render(request, 'accounts/student_quests.html', {
         'quests': quests,
         'grade_level': profile.grade_level,
@@ -232,47 +429,97 @@ def student_quests(request):
 @require_http_methods(['GET', 'POST'])
 def quest_play(request, quest_id):
     profile, _ = UserProfile.objects.get_or_create(user=request.user)
-    quests = LearningQuest.objects.filter(pk=quest_id, is_published=True)
+    quests = LearningQuest.objects.filter(
+        pk=quest_id,
+        is_published=True,
+        creator_id=profile.teacher_id,
+    )
     if profile.grade_level:
         quests = quests.filter(grade_level=profile.grade_level)
     quest = get_object_or_404(quests)
-    previous_attempt = QuestAttempt.objects.filter(
-        learner=request.user,
-        quest=quest,
-    ).first()
+    questions = list(quest.questions.all())
+    form = QuestSubmissionForm(
+        request.POST if request.method == 'POST' else None,
+        questions=questions,
+    )
+    for question in questions:
+        question.answer_field = form.question_fields[question.pk]
 
     if request.method == 'POST':
-        form = QuestAnswerForm(request.POST, quest=quest)
         if form.is_valid():
-            selected_answer = form.cleaned_data['answer']
-            attempt = QuestAttempt.objects.create(
-                learner=request.user,
-                quest=quest,
-                selected_answer=selected_answer,
-                is_correct=selected_answer == quest.correct_answer,
+            with transaction.atomic():
+                submission = QuestSubmission.objects.create(
+                    learner=request.user,
+                    quest=quest,
+                )
+                for question in questions:
+                    selected_answer = form.cleaned_data[f'question_{question.pk}']
+                    QuestAttempt.objects.create(
+                        learner=request.user,
+                        quest=quest,
+                        question=question,
+                        submission=submission,
+                        selected_answer=selected_answer,
+                        is_correct=selected_answer == question.correct_answer,
+                    )
+            messages.success(
+                request,
+                'Your answers were submitted. Your teacher can review your work.',
             )
-            if attempt.is_correct:
-                messages.success(request, 'Correct! You completed this quest.')
-            else:
-                messages.info(request, 'Good try! Review the question and give it another go.')
             return redirect('quest_play', quest_id=quest.pk)
-    else:
-        form = QuestAnswerForm(
-            quest=quest,
-            initial={'answer': previous_attempt.selected_answer} if previous_attempt else None,
-        )
 
     return render(request, 'accounts/quest_play.html', {
         'quest': quest,
+        'questions': questions,
         'form': form,
-        'attempt': previous_attempt,
     })
 
 
 @role_required('STUDENT')
 def student_progress(request):
-    attempts = QuestAttempt.objects.filter(
+    profile, _ = UserProfile.objects.get_or_create(user=request.user)
+    submissions = QuestSubmission.objects.filter(
         learner=request.user,
         quest__is_published=True,
-    ).select_related('quest').order_by('created_at', 'pk')
-    return render(request, 'accounts/student_progress.html', {'attempts': attempts})
+        quest__creator_id=profile.teacher_id,
+    ).annotate(
+        answer_count=Count('answers', distinct=True),
+        correct_count=Count(
+            'answers',
+            filter=Q(answers__is_correct=True),
+            distinct=True,
+        ),
+    ).select_related('quest').order_by('submitted_at', 'pk')
+    for submission in submissions:
+        submission.star_rating = _star_rating(
+            submission.correct_count,
+            submission.answer_count,
+        )
+        submission.star_display = (
+            '\u2605' * submission.star_rating
+            + '\u2606' * (3 - submission.star_rating)
+        )
+    return render(request, 'accounts/student_progress.html', {
+        'submissions': submissions,
+    })
+
+
+def _star_rating(correct_count, answer_count):
+    if answer_count <= 0 or correct_count <= 0:
+        return 0
+    if correct_count == answer_count:
+        return 3
+    if correct_count * 2 >= answer_count:
+        return 2
+    return 1
+
+
+def _save_question_formset(question_formset):
+    question_formset.save(commit=False)
+    for position, form in enumerate(question_formset.forms, start=1):
+        if not form.has_changed():
+            continue
+        question = form.save(commit=False)
+        question.position = position
+        question.save()
+    question_formset.save_m2m()

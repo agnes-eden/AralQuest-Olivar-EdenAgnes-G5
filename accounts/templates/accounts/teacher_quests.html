@@ -7,7 +7,7 @@
     <div>
         <p class="eyebrow">Teacher space</p>
         <h1>Your learning quests</h1>
-        <p class="muted">Create short, one-question activities for Grade 3 and Grade 4 learners.</p>
+        <p class="muted">Create story-based activities with one or more questions for Grade 3 and Grade 4 learners.</p>
     </div>
     <a class="button button-primary" href="{% url 'quest_create' %}">Create a quest</a>
 </section>
@@ -18,8 +18,8 @@
             <article class="quest-card">
                 <p class="eyebrow">{{ quest.get_subject_display }} · Grade {{ quest.grade_level }}</p>
                 <h2>{{ quest.title }}</h2>
-                <p>{{ quest.question|truncatewords:22 }}</p>
-                <p class="muted">{% if quest.is_published %}Published{% else %}Draft{% endif %} · {{ quest.attempt_count }} learner attempts</p>
+                <p>{{ quest.question_count }} story question{{ quest.question_count|pluralize }}</p>
+                <p class="muted">{% if quest.is_published %}Published{% else %}Draft{% endif %} · {{ quest.submission_count }} learner submissions</p>
                 <div class="card-actions">
                     <a href="{% url 'quest_results' quest.pk %}">View results</a>
                     <a href="{% url 'quest_edit' quest.pk %}">Edit</a>

@@ -5,11 +5,19 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>{% block title %}AralQuest{% endblock %}</title>
-    <link rel="stylesheet" href="{% static 'accounts/style.css' %}">
+    <link rel="stylesheet" href="{% static 'accounts/style.css' %}?v=2">
 </head>
 <body>
     <header class="site-header">
-        <a class="brand" href="{% url 'home' %}">AralQuest</a>
+        <a class="brand" href="{% url 'home' %}">
+    <img
+        class="brand-logo"
+        src="{% static 'accounts/aralquest_logo.png' %}"
+        alt=""
+        aria-hidden="true"
+    >
+    <span>AralQuest</span>
+</a>
         <nav aria-label="Main navigation">
             {% if user.is_authenticated %}
                 <a href="{% url 'dashboard_redirect' %}">Dashboard</a>

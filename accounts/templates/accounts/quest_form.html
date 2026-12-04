@@ -1,4 +1,5 @@
 {% extends 'accounts/base.html' %}
+{% load static %}
 
 {% block title %}{{ page_title }} | AralQuest{% endblock %}
 
@@ -6,12 +7,38 @@
 <section class="form-card quest-form-card">
     <p class="eyebrow">Teacher space</p>
     <h1>{{ page_title }}</h1>
-    <p class="muted">Write one clear question and four possible answers. Only published quests appear to learners.</p>
-    <form method="post">
+    <p class="muted">Add one or more story sets. Each set has its own story, optional picture, question, and four answer choices.</p>
+    <form method="post" enctype="multipart/form-data">
         {% csrf_token %}
-        {{ form.as_p }}
+        <fieldset>
+            <legend>Quest details</legend>
+            {{ form.as_p }}
+        </fieldset>
+
+        <fieldset>
+            <legend>Stories and questions</legend>
+            {{ question_formset.management_form }}
+            <div id="story-form-list">
+                {% for story_form in question_formset %}
+                    <section class="story-form">
+                        <h2>Story {{ forloop.counter }}</h2>
+                        {{ story_form.as_p }}
+                    </section>
+                {% endfor %}
+            </div>
+            <template id="empty-story-form">
+                <section class="story-form">
+                    <h2>New story</h2>
+                    {{ question_formset.empty_form.as_p }}
+                </section>
+            </template>
+            <button class="button button-secondary" id="add-story" type="button">Add story</button>
+            {{ question_formset.non_form_errors }}
+        </fieldset>
+
         <button class="button button-primary" type="submit">Save quest</button>
         <a class="button button-secondary" href="{% url 'teacher_quests' %}">Cancel</a>
     </form>
 </section>
+<script src="{% static 'accounts/add_story.js' %}" defer></script>
 {% endblock %}

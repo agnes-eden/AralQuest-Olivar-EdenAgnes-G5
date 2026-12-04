@@ -1,21 +1,24 @@
 # AralQuest
 
-AralQuest is a Django learning application for Grade 3–4 students and teachers in the Philippines. Its core feature is a simple learning-quest flow: teachers publish short multiple-choice questions, students answer them and receive feedback, and teachers can review results for their quests.
+AralQuest is a Django learning application for Grade 3–4 students and teachers in the Philippines. Teachers publish story-based quests containing one or more multiple-choice questions. Students submit their answers for teacher review without immediate correct-or-wrong feedback.
 
 ## Current features
 
 - Student registration, login, logout, and profile management
 - Separate student and teacher dashboards with role-based access
-- Teacher-created quests in Reading, Language, or Math for Grade 3 or Grade 4
+- Teacher-managed class rosters with live student search suggestions, add, and remove actions
+- Published quests visible only to students assigned to the quest's teacher
+- Teacher-created Reading, Language, or Math quests with multiple story-question sets and optional pictures
 - Quest create, read, update, and delete screens for the teacher who created each quest
 - Student quest browsing, answering, retries, and personal progress view
-- Student progress and teacher results views showing saved answer attempts
+- Student progress and teacher results views showing saved quest submissions and per-question responses
 - Teacher activity overview listing students who submitted answers to the teacher's quests
+- Friendly 404 and 500 error pages that do not expose technical details
 - PostgreSQL persistence through Django models and migrations
 
 ### Progress-tracking scope
 
-Each submitted answer is stored as a separate attempt, including retries. Students can review their attempt history, and teachers can review attempts for quests they created and see a simple cross-quest activity summary. Competency/remediation analytics and offline/PWA functionality are not included yet.
+Each quest submission stores one response per story-question set, including retries. Students can review when they submitted a quest without seeing correctness feedback. Teachers can review correctness per question and see a simple cross-quest activity summary. Competency/remediation analytics and offline/PWA functionality are not included yet.
 
 ## User flows
 
@@ -23,17 +26,19 @@ Each submitted answer is stored as a separate attempt, including retries. Studen
 
 1. Register an account; new registrations are assigned the Student role.
 2. Log in and set Grade 3 or Grade 4 in **My profile**.
-3. Open **Explore quests** and choose a published quest for that grade.
-4. Submit an answer, view feedback, retry if desired, and review saved results in **My progress**.
+3. Be added to a teacher's class roster.
+4. Open **Explore quests** and choose a published quest from that teacher for your grade.
+5. Answer each story question and submit the quest. Review submission history in **My progress**; correctness is available to the teacher for review.
 
 ### Teacher
 
 1. Register an account, then have an administrator assign its profile the Teacher role.
-2. Log in and open **Manage learning quests** from the teacher dashboard.
-3. Create and publish a quest with a subject, grade, question, four distinct answer choices, and the correct answer.
-4. Edit or delete that quest, open **View results** to review answers for one quest, or open **View student activity** to see learners who submitted answers across your quests.
+2. Log in and add registered students to your class from **Manage my students**.
+3. Open **Manage learning quests** from the teacher dashboard.
+4. Create and publish a quest with a subject, grade, and one or more story sets. Each set has a story, optional picture, question, four distinct choices, and a correct answer.
+5. Edit or delete that quest, open **View results** to review answers from your current students, or open **View student activity** to see activity across your quests.
 
-Teachers can only manage their own quests. Students can only play published quests; if a student has a grade set, only quests for that grade are shown. Every valid answer submission is saved as a separate result.
+Teachers can only manage their own quests and roster. A student can belong to one teacher's class at a time and can only play that teacher's published quests; if the student has a grade set, only quests for that grade are shown. Removing a student revokes access to the teacher's quests but preserves historical submissions. Correctness is stored for teacher review and is not shown to students after submission.
 
 ## Requirements
 
@@ -58,6 +63,7 @@ Run these commands from the repository root in PowerShell.
    ```dotenv
    SECRET_KEY=replace-with-a-long-random-secret
    DEBUG=True
+   ALLOWED_HOSTS=localhost,127.0.0.1
    DB_NAME=aralquest
    DB_USER=postgres
    DB_PASSWORD=your-local-database-password
@@ -66,7 +72,7 @@ Run these commands from the repository root in PowerShell.
    DB_SSLMODE=disable
    ```
 
-   `DB_SSLMODE=disable` is suitable for a local PostgreSQL server. For a hosted database, use the SSL mode required by the provider. Keep `.env` private; do not commit credentials.
+   `SECRET_KEY` is required, and `DEBUG` defaults to `False` if omitted. `ALLOWED_HOSTS` is a comma-separated list; keep it limited to hosts you serve. `DB_SSLMODE=disable` is suitable for a local PostgreSQL server. For a hosted database, use the SSL mode required by the provider. Keep `.env` private; do not commit credentials.
 
 3. Apply migrations and start the development server:
 
@@ -83,6 +89,18 @@ If PowerShell activation is unavailable, use the virtual environment's interpret
 .\.venv\Scripts\python.exe manage.py migrate
 .\.venv\Scripts\python.exe manage.py runserver
 ```
+
+## Deploying on Render
+
+The `render.yaml` Blueprint configures a free web service to deploy from `main`. It installs dependencies, collects static files, applies migrations at startup, and runs Django with Gunicorn. Create the Blueprint from the public GitHub repository after the deployment changes have been merged into `main`.
+
+When Render prompts for environment values, provide:
+
+- `ALLOWED_HOSTS`: the Render hostname only, such as `your-service.onrender.com`
+- `CSRF_TRUSTED_ORIGINS`: the HTTPS origin, such as `https://your-service.onrender.com`
+- `DB_NAME`, `DB_USER`, `DB_PASSWORD`, and `DB_HOST`: values from the hosted PostgreSQL provider
+
+Render generates `SECRET_KEY`; the Blueprint sets `DEBUG=False`, `DB_PORT=5432`, and `DB_SSLMODE=require`. Keep database credentials in Render's environment settings, never in the repository. After deployment, add the live deployment link and test accounts (test passwords only) here.
 
 ## Assigning the Teacher role
 

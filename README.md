@@ -90,6 +90,18 @@ If PowerShell activation is unavailable, use the virtual environment's interpret
 .\.venv\Scripts\python.exe manage.py runserver
 ```
 
+## Deploying on Render
+
+The `render.yaml` Blueprint configures a free web service to deploy from `main`. It installs dependencies, collects static files, applies migrations at startup, and runs Django with Gunicorn. Create the Blueprint from the public GitHub repository after the deployment changes have been merged into `main`.
+
+When Render prompts for environment values, provide:
+
+- `ALLOWED_HOSTS`: the Render hostname only, such as `your-service.onrender.com`
+- `CSRF_TRUSTED_ORIGINS`: the HTTPS origin, such as `https://your-service.onrender.com`
+- `DB_NAME`, `DB_USER`, `DB_PASSWORD`, and `DB_HOST`: values from the hosted PostgreSQL provider
+
+Render generates `SECRET_KEY`; the Blueprint sets `DEBUG=False`, `DB_PORT=5432`, and `DB_SSLMODE=require`. Keep database credentials in Render's environment settings, never in the repository. After deployment, add the live deployment link and test accounts (test passwords only) here.
+
 ## Assigning the Teacher role
 
 Public registration creates student accounts. To assign a teacher role:

@@ -1,13 +1,15 @@
 from functools import wraps
 
+from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth import logout
 from django.contrib.auth.decorators import login_required
 from django.db import transaction
 from django.db.models import Count, F, Max, Prefetch, Q
-from django.http import JsonResponse
+from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_GET, require_POST, require_http_methods
+from django.views.static import serve as static_serve
 
 from .forms import (
     LearningQuestForm,
@@ -23,8 +25,19 @@ from .models import (
     QuestAttempt,
     QuestQuestion,
     QuestSubmission,
+    StoredMediaFile,
     UserProfile,
 )
+
+
+def serve_media(request, path):
+    clean_path = path.lstrip('/')
+    media_file = StoredMediaFile.objects.filter(name=clean_path).first()
+    if media_file is not None:
+        response = HttpResponse(bytes(media_file.data), content_type=media_file.content_type)
+        response['Cache-Control'] = 'public, max-age=86400'
+        return response
+    return static_serve(request, clean_path, document_root=settings.MEDIA_ROOT)
 
 
 def page_not_found(request, exception):
@@ -409,13 +422,24 @@ def student_quests(request):
         quests = quests.filter(grade_level=profile.grade_level)
     quests = list(quests.prefetch_related('questions'))
     latest_submissions = {}
+    submission_counts = {}
     for submission in QuestSubmission.objects.filter(
         learner=request.user,
         quest__in=quests,
     ).order_by('-submitted_at', '-pk'):
         latest_submissions.setdefault(submission.quest_id, submission)
+        submission_counts[submission.quest_id] = submission_counts.get(submission.quest_id, 0) + 1
     for quest in quests:
         quest.user_submission = latest_submissions.get(quest.pk)
+        quest.attempt_count = submission_counts.get(quest.pk, 0)
+        quest.attempts_exhausted = (
+            quest.max_attempts > 0 and quest.attempt_count >= quest.max_attempts
+        )
+        quest.attempts_remaining = (
+            max(quest.max_attempts - quest.attempt_count, 0)
+            if quest.max_attempts > 0
+            else None
+        )
         questions = list(quest.questions.all())
         quest.question_count = len(questions)
         quest.question_preview = questions[0].question if questions else ''
@@ -438,6 +462,18 @@ def quest_play(request, quest_id):
         quests = quests.filter(grade_level=profile.grade_level)
     quest = get_object_or_404(quests)
     questions = list(quest.questions.all())
+    attempt_count = QuestSubmission.objects.filter(
+        learner=request.user,
+        quest=quest,
+    ).count()
+    attempts_exhausted = (
+        quest.max_attempts > 0 and attempt_count >= quest.max_attempts
+    )
+    attempts_remaining = (
+        max(quest.max_attempts - attempt_count, 0)
+        if quest.max_attempts > 0
+        else None
+    )
     form = QuestSubmissionForm(
         request.POST if request.method == 'POST' else None,
         questions=questions,
@@ -446,6 +482,12 @@ def quest_play(request, quest_id):
         question.answer_field = form.question_fields[question.pk]
 
     if request.method == 'POST':
+        if attempts_exhausted:
+            messages.error(
+                request,
+                'You have reached the maximum number of attempts for this quest.',
+            )
+            return redirect('quest_play', quest_id=quest.pk)
         if form.is_valid():
             with transaction.atomic():
                 submission = QuestSubmission.objects.create(
@@ -472,6 +514,9 @@ def quest_play(request, quest_id):
         'quest': quest,
         'questions': questions,
         'form': form,
+        'attempt_count': attempt_count,
+        'attempts_remaining': attempts_remaining,
+        'attempts_exhausted': attempts_exhausted,
     })
 
 
@@ -516,10 +561,18 @@ def _star_rating(correct_count, answer_count):
 
 def _save_question_formset(question_formset):
     question_formset.save(commit=False)
-    for position, form in enumerate(question_formset.forms, start=1):
-        if not form.has_changed():
+    for deleted_obj in question_formset.deleted_objects:
+        deleted_obj.delete()
+    deleted_forms = set(question_formset.deleted_forms)
+    position = 1
+    for form in question_formset.forms:
+        if form in deleted_forms:
             continue
         question = form.save(commit=False)
+        if not form.has_changed() and question.position == position:
+            position += 1
+            continue
         question.position = position
         question.save()
+        position += 1
     question_formset.save_m2m()

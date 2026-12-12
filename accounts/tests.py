@@ -213,7 +213,7 @@ class LearningQuestTests(TestCase):
             'title': 'The Number Trail',
             'subject': 'MATH',
             'grade_level': 3,
-            'is_published': 'on',
+            'max_attempts': '0',
             'stories-TOTAL_FORMS': str(len(stories)),
             'stories-INITIAL_FORMS': '0',
             'stories-MIN_NUM_FORMS': '1',
@@ -740,6 +740,137 @@ class LearningQuestTests(TestCase):
             self.client.get(reverse('quest_play', args=[quest.pk])).status_code,
             404,
         )
+
+    def test_database_media_serves_uploaded_story_image_and_avatar(self):
+        teacher = self.create_user('media_teacher', 'TEACHER')
+        self.client.force_login(teacher)
+
+        story_buf = BytesIO()
+        Image.new('RGB', (2, 2), color='blue').save(story_buf, format='PNG')
+        story_img = SimpleUploadedFile('story.png', story_buf.getvalue(), content_type='image/png')
+
+        avatar_buf = BytesIO()
+        Image.new('RGB', (2, 2), color='green').save(avatar_buf, format='PNG')
+        avatar_img = SimpleUploadedFile('avatar.png', avatar_buf.getvalue(), content_type='image/png')
+
+        self.client.post(reverse('quest_create'), self.quest_form_data(**{
+            'stories-0-image': story_img,
+        }))
+        question = QuestQuestion.objects.get(quest__title='The Number Trail')
+        story_response = self.client.get(question.image.url)
+        self.assertEqual(story_response.status_code, 200)
+        self.assertEqual(story_response.content, story_buf.getvalue())
+
+        self.client.post(reverse('profile'), {
+            'first_name': 'Media',
+            'last_name': 'Teacher',
+            'email': teacher.email,
+            'grade_level': '',
+            'school_name': 'AralQuest School',
+            'avatar': avatar_img,
+        })
+        teacher.profile.refresh_from_db()
+        avatar_response = self.client.get(teacher.profile.avatar.url)
+        self.assertEqual(avatar_response.status_code, 200)
+        self.assertEqual(avatar_response.content, avatar_buf.getvalue())
+
+    def test_quest_form_excludes_is_published_and_enforces_max_attempts(self):
+        teacher = self.create_user('limit_teacher', 'TEACHER')
+        learner = self.create_user('limit_learner', 'STUDENT')
+        self.assign_student(learner, teacher)
+        self.client.force_login(teacher)
+
+        create_page = self.client.get(reverse('quest_create'))
+        self.assertNotContains(create_page, 'id_is_published')
+        self.assertContains(create_page, 'id_max_attempts')
+
+        self.client.post(
+            reverse('quest_create'),
+            self.quest_form_data(title='Limited Quest', max_attempts='1'),
+        )
+        quest = LearningQuest.objects.get(title='Limited Quest')
+        self.assertTrue(quest.is_published)
+        self.assertEqual(quest.max_attempts, 1)
+        question = quest.questions.first()
+
+        self.client.force_login(learner)
+        first_submit = self.client.post(
+            reverse('quest_play', args=[quest.pk]),
+            {f'question_{question.pk}': 'B'},
+        )
+        self.assertRedirects(first_submit, reverse('quest_play', args=[quest.pk]))
+        self.assertEqual(QuestSubmission.objects.filter(learner=learner, quest=quest).count(), 1)
+
+        blocked_page = self.client.get(reverse('quest_play', args=[quest.pk]))
+        self.assertContains(blocked_page, 'maximum number of attempts')
+        second_submit = self.client.post(
+            reverse('quest_play', args=[quest.pk]),
+            {f'question_{question.pk}': 'A'},
+        )
+        self.assertRedirects(second_submit, reverse('quest_play', args=[quest.pk]))
+        self.assertEqual(QuestSubmission.objects.filter(learner=learner, quest=quest).count(), 1)
+
+    def test_quest_edit_can_delete_story_and_renumber_positions(self):
+        teacher = self.create_user('edit_teacher', 'TEACHER')
+        self.client.force_login(teacher)
+        stories = [
+            {
+                'story': 'Story one',
+                'question': 'Question one?',
+                'choice_a': '1',
+                'choice_b': '2',
+                'choice_c': '3',
+                'choice_d': '4',
+                'correct_answer': 'A',
+            },
+            {
+                'story': 'Story two',
+                'question': 'Question two?',
+                'choice_a': '5',
+                'choice_b': '6',
+                'choice_c': '7',
+                'choice_d': '8',
+                'correct_answer': 'B',
+            },
+        ]
+        self.client.post(reverse('quest_create'), self.quest_form_data(stories=stories))
+        quest = LearningQuest.objects.get(title='The Number Trail')
+        q1, q2 = list(quest.questions.all())
+
+        response = self.client.post(reverse('quest_edit', args=[quest.pk]), {
+            'title': quest.title,
+            'subject': quest.subject,
+            'grade_level': quest.grade_level,
+            'max_attempts': '0',
+            'stories-TOTAL_FORMS': '2',
+            'stories-INITIAL_FORMS': '2',
+            'stories-MIN_NUM_FORMS': '1',
+            'stories-MAX_NUM_FORMS': '1000',
+            'stories-0-id': str(q1.pk),
+            'stories-0-quest': str(quest.pk),
+            'stories-0-story': q1.story,
+            'stories-0-question': q1.question,
+            'stories-0-choice_a': q1.choice_a,
+            'stories-0-choice_b': q1.choice_b,
+            'stories-0-choice_c': q1.choice_c,
+            'stories-0-choice_d': q1.choice_d,
+            'stories-0-correct_answer': q1.correct_answer,
+            'stories-0-DELETE': 'on',
+            'stories-1-id': str(q2.pk),
+            'stories-1-quest': str(quest.pk),
+            'stories-1-story': q2.story,
+            'stories-1-question': q2.question,
+            'stories-1-choice_a': q2.choice_a,
+            'stories-1-choice_b': q2.choice_b,
+            'stories-1-choice_c': q2.choice_c,
+            'stories-1-choice_d': q2.choice_d,
+            'stories-1-correct_answer': q2.correct_answer,
+        })
+        self.assertRedirects(response, reverse('teacher_quests'))
+        remaining = list(quest.questions.all())
+        self.assertEqual(len(remaining), 1)
+        self.assertEqual(remaining[0].pk, q2.pk)
+        self.assertEqual(remaining[0].position, 1)
 
 
 class TeacherRosterTests(TestCase):

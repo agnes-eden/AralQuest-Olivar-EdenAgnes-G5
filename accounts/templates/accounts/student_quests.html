@@ -22,10 +22,19 @@
                 {% if quest.question_preview %}
                     <p>{{ quest.question_preview|truncatewords:22 }}</p>
                 {% endif %}
-                {% if quest.user_submission %}
+                {% if quest.max_attempts == 0 %}
+                    <p class="muted">Unlimited attempts</p>
+                {% else %}
+                    <p class="muted">Attempts: {{ quest.attempt_count }} / {{ quest.max_attempts }}</p>
+                {% endif %}
+                {% if quest.user_submission and not quest.attempts_exhausted %}
                     <p class="muted">Previously submitted · try again whenever you are ready.</p>
                 {% endif %}
-                <a class="button button-primary" href="{% url 'quest_play' quest.pk %}">Play quest</a>
+                {% if quest.attempts_exhausted %}
+                    <span class="button button-secondary" aria-disabled="true">No attempts remaining</span>
+                {% else %}
+                    <a class="button button-primary" href="{% url 'quest_play' quest.pk %}">Play quest</a>
+                {% endif %}
             </article>
         {% endfor %}
     </section>

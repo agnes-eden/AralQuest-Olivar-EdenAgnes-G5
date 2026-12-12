@@ -66,6 +66,7 @@ class LearningQuest(models.Model):
     title = models.CharField(max_length=120)
     subject = models.CharField(max_length=10, choices=SUBJECT_CHOICES)
     grade_level = models.SmallIntegerField(choices=GRADE_CHOICES)
+    max_attempts = models.PositiveIntegerField(default=0)
     is_published = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -197,3 +198,17 @@ class QuestAttempt(models.Model):
         if self.question is None:
             return ''
         return dict(self.question.answer_options()).get(self.selected_answer, '')
+
+
+class StoredMediaFile(models.Model):
+    name = models.CharField(max_length=255, unique=True)
+    content_type = models.CharField(max_length=100, default='application/octet-stream')
+    data = models.BinaryField()
+    size = models.PositiveIntegerField(default=0)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'stored_media_files'
+
+    def __str__(self):
+        return self.name

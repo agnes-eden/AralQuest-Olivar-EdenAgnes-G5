@@ -65,8 +65,17 @@ class LearningQuestForm(forms.ModelForm):
             'title',
             'subject',
             'grade_level',
-            'is_published',
+            'max_attempts',
         )
+        labels = {
+            'max_attempts': 'Allowed attempts',
+        }
+        help_texts = {
+            'max_attempts': 'Enter 0 for unlimited attempts.',
+        }
+        widgets = {
+            'max_attempts': forms.NumberInput(attrs={'min': 0}),
+        }
 
 
 class QuestQuestionForm(forms.ModelForm):

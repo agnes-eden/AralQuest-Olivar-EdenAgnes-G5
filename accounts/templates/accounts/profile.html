@@ -8,9 +8,19 @@
     <h1>My profile</h1>
     <p class="muted">Update your contact and learning details.</p>
 
-    {% if profile.avatar %}
-        <img class="avatar-preview" src="{{ profile.avatar.url }}" alt="Your profile photo">
-    {% endif %}
+    <div class="profile-frame-wrap">
+        <div class="profile-frame">
+            {% if profile.avatar %}
+                <img class="avatar-preview" id="avatar-preview" src="{{ profile.avatar.url }}" alt="Your profile photo">
+            {% else %}
+                <div class="avatar-placeholder" id="avatar-placeholder" aria-label="Default profile frame">
+                    {{ request.user.first_name|default:request.user.username|slice:":1"|upper }}
+                </div>
+                <img class="avatar-preview" id="avatar-preview" src="" alt="Your profile photo" hidden>
+            {% endif %}
+        </div>
+        <p class="muted profile-frame-caption">Profile photo</p>
+    </div>
 
     <form method="post" enctype="multipart/form-data">
         {% csrf_token %}
@@ -25,4 +35,23 @@
         <button class="button button-primary" type="submit">Save changes</button>
     </form>
 </section>
+<script>
+document.addEventListener('DOMContentLoaded', () => {
+    const avatarInput = document.querySelector('#id_avatar');
+    const previewImg = document.querySelector('#avatar-preview');
+    const placeholder = document.querySelector('#avatar-placeholder');
+    if (!avatarInput || !previewImg) return;
+    avatarInput.addEventListener('change', () => {
+        const file = avatarInput.files && avatarInput.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = (event) => {
+            previewImg.src = event.target.result;
+            previewImg.hidden = false;
+            if (placeholder) placeholder.hidden = true;
+        };
+        reader.readAsDataURL(file);
+    });
+});
+</script>
 {% endblock %}

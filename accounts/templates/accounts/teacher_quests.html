@@ -19,7 +19,7 @@
                 <p class="eyebrow">{{ quest.get_subject_display }} · Grade {{ quest.grade_level }}</p>
                 <h2>{{ quest.title }}</h2>
                 <p>{{ quest.question_count }} story question{{ quest.question_count|pluralize }}</p>
-                <p class="muted">{% if quest.is_published %}Published{% else %}Draft{% endif %} · {{ quest.submission_count }} learner submissions</p>
+                <p class="muted">{% if quest.max_attempts == 0 %}Unlimited attempts{% else %}Max {{ quest.max_attempts }} attempt{{ quest.max_attempts|pluralize }}{% endif %} · {{ quest.submission_count }} learner submission{{ quest.submission_count|pluralize }}</p>
                 <div class="card-actions">
                     <a href="{% url 'quest_results' quest.pk %}">View results</a>
                     <a href="{% url 'quest_edit' quest.pk %}">Edit</a>

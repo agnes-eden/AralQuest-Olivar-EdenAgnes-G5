@@ -6,27 +6,42 @@
 <article class="play-card">
     <p class="eyebrow">{{ quest.get_subject_display }} · Grade {{ quest.grade_level }} quest</p>
     <h1>{{ quest.title }}</h1>
+    <p class="muted">
+        {% if quest.max_attempts == 0 %}
+            Unlimited attempts · {{ attempt_count }} attempt{{ attempt_count|pluralize }} submitted
+        {% else %}
+            Attempts used: {{ attempt_count }} / {{ quest.max_attempts }}
+            {% if attempts_remaining %}
+                ({{ attempts_remaining }} remaining)
+            {% endif %}
+        {% endif %}
+    </p>
 
-    <form method="post">
-        {% csrf_token %}
-        {% for question in questions %}
-            <section class="story-question">
-                <p class="eyebrow">Story {{ forloop.counter }}</p>
-                {% if question.story %}
-                    <div class="story-text">{{ question.story|linebreaksbr }}</div>
-                {% endif %}
-                {% if question.image %}
-                    <div class="story-image-frame">
-                        <img class="story-image" width="280" src="{{ question.image.url }}" alt="Picture for Story {{ forloop.counter }}">
-                    </div>
-                {% endif %}
-                <h2 class="quest-question">{{ question.question }}</h2>
-                {{ question.answer_field.errors }}
-                {{ question.answer_field }}
-            </section>
-        {% endfor %}
-        <button class="button button-primary" type="submit">Submit answers</button>
+    {% if attempts_exhausted %}
+        <p class="message message-error">You have reached the maximum number of attempts for this quest.</p>
         <a class="button button-secondary" href="{% url 'student_quests' %}">Back to quests</a>
-    </form>
+    {% else %}
+        <form method="post">
+            {% csrf_token %}
+            {% for question in questions %}
+                <section class="story-question">
+                    <p class="eyebrow">Story {{ forloop.counter }}</p>
+                    {% if question.story %}
+                        <div class="story-text">{{ question.story|linebreaksbr }}</div>
+                    {% endif %}
+                    {% if question.image %}
+                        <div class="story-image-frame">
+                            <img class="story-image" width="280" src="{{ question.image.url }}" alt="Picture for Story {{ forloop.counter }}">
+                        </div>
+                    {% endif %}
+                    <h2 class="quest-question">{{ question.question }}</h2>
+                    {{ question.answer_field.errors }}
+                    {{ question.answer_field }}
+                </section>
+            {% endfor %}
+            <button class="button button-primary" type="submit">Submit answers</button>
+            <a class="button button-secondary" href="{% url 'student_quests' %}">Back to quests</a>
+        </form>
+    {% endif %}
 </article>
 {% endblock %}

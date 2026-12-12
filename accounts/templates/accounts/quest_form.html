@@ -21,14 +21,20 @@
             <div id="story-form-list">
                 {% for story_form in question_formset %}
                     <section class="story-form">
-                        <h2>Story {{ forloop.counter }}</h2>
+                        <div class="story-form-header">
+                            <h2>Story {{ forloop.counter }}</h2>
+                            <button class="button button-secondary remove-story" type="button">Remove story</button>
+                        </div>
                         {{ story_form.as_p }}
                     </section>
                 {% endfor %}
             </div>
             <template id="empty-story-form">
                 <section class="story-form">
-                    <h2>New story</h2>
+                    <div class="story-form-header">
+                        <h2>New story</h2>
+                        <button class="button button-secondary remove-story" type="button">Remove story</button>
+                    </div>
                     {{ question_formset.empty_form.as_p }}
                 </section>
             </template>
